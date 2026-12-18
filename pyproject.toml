@@ -29,7 +29,7 @@ postgres = ["asyncpg==0.32.0"]
 mysql = ["aiomysql==0.3.2"]
 
 [dependency-groups]
-dev = ["pre-commit==4.7.0", "pytest==9.2.0", "pyyaml==6.0.4"]
+dev = ["pre-commit==4.7.0", "pytest==9.2.0", "pyyaml==6.0.5"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
