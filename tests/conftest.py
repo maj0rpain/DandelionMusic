@@ -208,3 +208,20 @@ def no_sleep(monkeypatch):
 
     monkeypatch.setattr(asyncio, "sleep", sleep)
     return stub
+
+
+@pytest.fixture
+def instant_sleep(monkeypatch):
+    """Makes every sleep take one real loop turn, so other tasks run
+    inside a wait. Returns the list of the seconds asked for, without
+    the zero-second sleeps tests yield with."""
+    asked = []
+    real_sleep = asyncio.sleep
+
+    async def sleep(seconds):
+        if seconds > 0:
+            asked.append(seconds)
+        await real_sleep(0)
+
+    monkeypatch.setattr(asyncio, "sleep", sleep)
+    return asked

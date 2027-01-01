@@ -24,8 +24,10 @@ from controller_helpers import (
     _recording_downloads,
     _backup,
     _backup_path,
+    _end_track,
     _fake_ffmpeg,
     _local_batch,
+    _played,
     _preloaded,
     command_ctx,
     _queue,
@@ -35,6 +37,7 @@ from controller_helpers import (
     _song,
     _songs,
     _save_backup,
+    _start_playing,
     _titles,
     sleep_forever,
 )
@@ -55,13 +58,6 @@ from helpers import (
 MIX = playlists.PlaylistRef("1234", "mix")
 
 
-async def _start_playing(controller):
-    """Starts the queue head on the running loop and lets it settle."""
-    controller.bot.loop = asyncio.get_running_loop()
-    await controller.ensure_playing()
-    await _settle()
-
-
 def _run_playing(controller, scenario):
     """Runs `scenario(controller)` through `_run`, with the queue head
     started first and the loop given time to settle afterwards."""
@@ -75,13 +71,6 @@ def _run_playing(controller, scenario):
 
 def _backup_bytes(path):
     return path.read_bytes() if path.exists() else None
-
-
-def _played(controller):
-    return [
-        source.original.url.rsplit("/", 1)[-1]
-        for source in controller.guild.voice_client.played
-    ]
 
 
 def test_controller_pickles_its_playlist_into_the_temp_backup_dir(
@@ -549,14 +538,6 @@ def _in_thread(fn, *args):
     thread.start()
     thread.join()
     return outcome["thread"], outcome.get("error")
-
-
-def _end_track(voice_client):
-    """Ends the playing track as the audio itself running out does:
-    the player goes idle, and the track's `after` callback is handed
-    back for the test to fire from whichever thread it likes."""
-    voice_client.playing = False
-    return voice_client.detach_after()
 
 
 async def _start_and_end_first_track(controller):
@@ -1286,7 +1267,7 @@ def test_rejoining_before_the_timeout_plays_the_cut_off_song_again(
 
 
 def test_a_track_end_while_reconnecting_still_advances(
-    controller, monkeypatch
+    controller, monkeypatch, instant_sleep
 ):
     _fake_ffmpeg(monkeypatch)
     _queue(controller, "first", "second")
@@ -1296,10 +1277,14 @@ def test_a_track_end_while_reconnecting_still_advances(
         voice_client = controller.guild.voice_client
         voice_client.connected = False
         _in_thread(_end_track(voice_client), None)
+        await _settle()
+        assert _played(controller) == ["first"]
+        voice_client.connected = True
 
     _run(controller, scenario)
 
     assert _played(controller) == ["first", "second"]
+    assert controller.guild.voice_client.disconnected is False
     assert _titles(controller) == ["second"]
 
 
