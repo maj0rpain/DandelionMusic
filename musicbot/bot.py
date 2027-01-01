@@ -297,6 +297,11 @@ class MusicBot(commands.Bot):
         if member == self.user:
             if not guild.voice_client:
                 await asyncio.sleep(VC_CONNECT_TIMEOUT)
+                # a reset or a discard during the wait disposed of the
+                # controller read above; act only on the current one
+                audiocontroller = self.sessions.controller(guild)
+                if audiocontroller is None:
+                    return
             voice_client = guild.voice_client
             if voice_client:
                 is_playing = voice_client.is_playing()
