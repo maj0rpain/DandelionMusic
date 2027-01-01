@@ -174,7 +174,7 @@ class Developer(commands.Cog):
             await ctx.send("Whitelist is disabled.")
             return
         lines = [_guild_line(ctx.bot, id_) for id_ in whitelist]
-        await ctx.send("```\n" + "\n".join(lines) + "```")
+        await _send_pages(ctx, "\n".join(lines))
 
     _show_guild_whitelist = _guild_whitelist.command(name="show", hidden=True)(
         commands.check(owner_check)(_show_guild_whitelist_callback)
