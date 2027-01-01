@@ -183,23 +183,15 @@ def test_spotify_track_loads_the_hits_stream_and_watch_link(
     assert result.songs[0].download_info["webpage_url"] == TARGET
 
 
+# the second hit is one the YouTube extractor does not claim
+@pytest.mark.parametrize(
+    "hit_url", ["https://failing.test/x", "https://unclaimed.test/x"]
+)
 def test_search_hit_that_fails_to_extract_raises_songinfo_error(
-    downloader, monkeypatch
+    downloader, monkeypatch, hit_url
 ):
     _route_input_to(monkeypatch, loader.SiteTypes.NOT_URL)
-    _search_returns(monkeypatch, "https://failing.test/x")
-
-    with pytest.raises(SongError) as info:
-        loader._load_song("some words")
-
-    assert info.value.args[0] == config.SONGINFO_ERROR
-
-
-def test_search_hit_youtube_does_not_claim_raises_songinfo_error(
-    downloader, monkeypatch
-):
-    _route_input_to(monkeypatch, loader.SiteTypes.NOT_URL)
-    _search_returns(monkeypatch, "https://unclaimed.test/x")
+    _search_returns(monkeypatch, hit_url)
 
     with pytest.raises(SongError) as info:
         loader._load_song("some words")

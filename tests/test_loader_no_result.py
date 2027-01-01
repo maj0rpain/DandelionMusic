@@ -13,7 +13,15 @@ from helpers import run
 
 
 def _fake_extraction(monkeypatch, extracted):
-    monkeypatch.setattr(loader, "extract_info", lambda *a, **k: extracted)
+    """Make every extraction return extracted; returns the calls' arguments."""
+    calls = []
+
+    def extract_info(*args):
+        calls.append(args)
+        return extracted
+
+    monkeypatch.setattr(loader, "extract_info", extract_info)
+    return calls
 
 
 def _raised(call, *args):
@@ -122,20 +130,8 @@ def test_search_youtube_returns_songs(monkeypatch):
     assert all(s.host is SiteTypes.YT_DLP for s in songs)
 
 
-def _record_extraction(monkeypatch, extracted):
-    """Like _fake_extraction, returning the list of calls' arguments."""
-    calls = []
-
-    def extract_info(*args):
-        calls.append(args)
-        return extracted
-
-    monkeypatch.setattr(loader, "extract_info", extract_info)
-    return calls
-
-
 def test_search_passes_the_youtube_search_extractor(monkeypatch):
-    calls = _record_extraction(monkeypatch, {"entries": [{"url": "a"}]})
+    calls = _fake_extraction(monkeypatch, {"entries": [{"url": "a"}]})
     loader._search_youtube("some title", 3)
     assert calls == [("ytsearch3:some title", linkutils.YT_SEARCH_IE)]
 
@@ -143,7 +139,7 @@ def test_search_passes_the_youtube_search_extractor(monkeypatch):
 def test_search_hit_is_extracted_with_the_youtube_extractor(monkeypatch):
     hit = {"url": "https://yt/x"}
     monkeypatch.setattr(loader, "_search_youtube", lambda query: [hit])
-    calls = _record_extraction(monkeypatch, {"title": "T"})
+    calls = _fake_extraction(monkeypatch, {"title": "T"})
     assert loader._search_track("some title") == {"title": "T"}
     assert calls == [("https://yt/x", linkutils.YT_IE)]
 
