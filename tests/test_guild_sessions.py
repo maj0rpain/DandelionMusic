@@ -815,13 +815,11 @@ class HeldDisposal:
         self.controller = controller
         self.fail = fail
         self.calls = 0
-        self.entered = asyncio.Event()
         self.release = asyncio.Event()
         controller.dispose = self
 
     async def __call__(self, reason="left guild"):
         self.calls += 1
-        self.entered.set()
         await self.release.wait()
         if self.fail is not None:
             raise self.fail

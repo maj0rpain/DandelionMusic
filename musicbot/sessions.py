@@ -138,8 +138,7 @@ class GuildSessions(Generic[Guild, Panel, Controller, Settings]):
                     del self._loading[guild]
 
     async def _ensure_settings(self, guild: Guild) -> Settings:
-        # a guild discarded mid-load is loaded afresh
-        while guild not in self._settings:
+        if guild not in self._settings:
             await self.load_settings([guild])
         return self._settings[guild]
 
