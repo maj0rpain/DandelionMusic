@@ -190,7 +190,8 @@ class GuildSessions(Generic[Guild, Panel, Controller, Settings]):
         """Replace the guild's controller with a fresh one, keeping
         its settings. A failure disposing of the old controller is
         logged to stderr and the new one is built regardless; the guild
-        is left settings-only only if building the new one fails."""
+        is left settings-only only if the reset is cancelled during
+        that disposal or building the new one fails."""
         async with self._locks(guild):
             await self._ensure_settings(guild)
             old = self._controllers.pop(guild, None)
