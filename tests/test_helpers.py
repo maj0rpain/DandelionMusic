@@ -16,6 +16,7 @@ from helpers import (
     run,
     shell_commands,
     type_checking_imports,
+    utf16_units,
 )
 
 
@@ -222,3 +223,7 @@ def test_redirect_follower_raises_key_error_for_a_url_absent_from_a_proxy():
     follower = RedirectFollower(types.MappingProxyType({"a": "A!"}))
     with pytest.raises(KeyError):
         run(follower("b"))
+
+
+def test_utf16_units_counts_an_emoji_outside_the_basic_plane_twice():
+    assert utf16_units("aé\U0001f600") == 4

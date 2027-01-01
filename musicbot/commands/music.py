@@ -9,6 +9,7 @@ from config import config
 from musicbot import admission, utils, loader, playlists
 from musicbot.outcome import BatchReport, send_outcome
 from musicbot.player_panel import send_song_info
+from musicbot.reply_size import split_lines
 from musicbot.song import Song
 from musicbot.bot import MusicBot, Context
 from musicbot.utils import dj_check, chunks, joining_command
@@ -43,6 +44,12 @@ def _attachment_track(ctx, file) -> Optional[str]:
     if resolved is not None and getattr(resolved, "attachments", None):
         return resolved.jump_url
     return None
+
+
+async def _send_lines(ctx, lines: List[str]) -> None:
+    """Sends a list of lines as as many messages as it needs."""
+    for text in split_lines(lines):
+        await ctx.send(text)
 
 
 class AudioContext(Context):
@@ -448,7 +455,7 @@ class Music(commands.Cog):
         help=config.HELP_HISTORY_SHORT,
     )
     async def _history(self, ctx):
-        await ctx.send(ctx.audiocontroller.track_history())
+        await _send_lines(ctx, ctx.audiocontroller.track_history().split("\n"))
 
     @commands.hybrid_command(
         name="volume",
@@ -599,8 +606,9 @@ class Music(commands.Cog):
             await ctx.send("No playlists.")
             return
 
-        playlist_names = "\n".join(f"- {name}" for name in names)
-        await ctx.send(f"**Playlists:**\n{playlist_names}")
+        await _send_lines(
+            ctx, ["**Playlists:**", *(f"- {name}" for name in names)]
+        )
 
     @_playlist.command(
         name="show",

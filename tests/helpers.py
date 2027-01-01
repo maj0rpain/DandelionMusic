@@ -1,6 +1,6 @@
 """The suite's generic shared helpers: the bounded `run(coro)`,
-`FakeClock`, `plain_song`, `REPO_ROOT`, `COOKIES_HEADING` and the four
-import-reading helpers `imported_names`, `imported_roots`,
+`FakeClock`, `plain_song`, `utf16_units`, `REPO_ROOT`, `COOKIES_HEADING` and
+the four import-reading helpers `imported_names`, `imported_roots`,
 `type_checking_imports` and `attribute_names`. `dockerfile_commands` (the
 Dockerfile reader) and `shell_commands` (the shell-command splitter) are
 readers, not import-reading helpers."""
@@ -35,6 +35,11 @@ def plain_song(title="a"):
     return Song(
         SiteTypes.YT_DLP, f"https://example.invalid/{title}", title=title
     )
+
+
+def utf16_units(text):
+    """The text's length as Discord's limits count it."""
+    return len(text.encode("utf-16-le")) // 2
 
 
 class FakeClock:
