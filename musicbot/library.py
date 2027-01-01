@@ -38,6 +38,12 @@ _generation = 0
 _WALK_WARNING = "library: skipping unreadable"
 _TRACK_WARNING = "library: cannot read track"
 
+# macOS writes an AppleDouble sidecar (a file's extra metadata) beside
+# each file on a share that cannot hold it (SMB, NFS, exFAT): "._01.flac"
+# next to "01.flac". It has a track's extension but no audio. Only this
+# prefix is skipped: a real track's name can start with a dot.
+_SIDECAR_PREFIX = "._"
+
 
 def _guarded(operation, path: Path, prefix: str, fallback):
     """operation(path), but an OSError (permission-restricted folder,
@@ -119,15 +125,18 @@ def build_index() -> LibraryIndex:
             for album_dir in _safe_iterdir(artist_dir):
                 if not _safe_is_dir(album_dir):
                     continue
-                files = sorted(
+                # the name tests come first: the stat is a round trip on
+                # a network mount
+                files = [
                     f
                     for f in _safe_iterdir(album_dir)
-                    if _safe_is_file(f)
+                    if not f.name.startswith(_SIDECAR_PREFIX)
                     and f.name.lower().endswith(config.LIBRARY_EXTENSIONS)
-                )
-                # sorted by filename (not the tag-derived title) so
-                # track-number-prefixed filenames ("01 - ...", "02 -
-                # ...") keep their natural album order
+                    and _safe_is_file(f)
+                ]
+                # kept in _safe_iterdir's filename order (not by the
+                # tag-derived title) so track-number-prefixed filenames
+                # ("01 - ...", "02 - ...") keep their natural album order
                 songs = [_make_song(f) for f in files]
                 if songs:
                     albums[album_dir.name] = songs

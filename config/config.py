@@ -93,7 +93,9 @@ class Config:
 
     # extensions the local library indexer treats as playable audio
     # (kept separate from SUPPORTED_EXTENSIONS, which also governs what
-    # raw pasted URLs the bot accepts as custom download links)
+    # raw pasted URLs the bot accepts as custom download links); a file
+    # named "._..." (a macOS AppleDouble sidecar) is skipped whatever its
+    # extension
     LIBRARY_EXTENSIONS = (
         ".mp3",
         ".flac",
