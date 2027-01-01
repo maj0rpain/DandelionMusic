@@ -91,25 +91,33 @@ class _AudioProbe(discord.AudioSource):
 
 
 class _PlayingTrack:
-    """The playing track: its song, its audio probe, and whether
-    Playback itself ended it (a handover or stop(), never a failure).
-    One record per play(), so the three cannot go out of step."""
+    """The playing track: its song, its audio probe, the voice client
+    it was handed to, whether Playback itself ended it (a handover or
+    stop(), never a failure), and whether its end is still awaited.
+    One record per play(), so they cannot go out of step."""
 
-    def __init__(self, song: "Song", probe: _AudioProbe):
+    def __init__(self, song: "Song", probe: _AudioProbe, client: VoicePort):
         self.song = song
         self.probe = probe
+        self.client = client
         self.ended_by_us = False
+        # from the voice client accepting the track until its end is
+        # handled, here or by a newer start (_release_awaited_end())
+        self.end_awaited = False
 
 
 class PlaybackState(Enum):
-    """IDLE: nothing playing, paused or pending. STARTING: a track is
-    claimed but its preload has not finished. ACTIVE: the voice client
-    is playing or paused. DISCONNECTING: teardown is under way; it
-    takes precedence over the other three."""
+    """IDLE: nothing playing, paused, pending or ending. STARTING: a
+    track is claimed but its preload has not finished. ACTIVE: the
+    voice client is playing or paused. ENDING: the playing track has
+    ended on its own and its end is still awaited, so the queue has
+    not moved past it. DISCONNECTING: teardown is under way; it takes
+    precedence over the other four."""
 
     IDLE = auto()
     STARTING = auto()
     ACTIVE = auto()
+    ENDING = auto()
     DISCONNECTING = auto()
 
 
@@ -174,14 +182,14 @@ class Playback:
         # dry or the player is stopped. The voice client cannot stand
         # in for it: by the time _advance() moves the queue, discord.py
         # has already cleared the player state, so it reads idle on an
-        # ordinary track change just as when nothing was playing.
+        # ordinary track change just as when nothing was playing. Nor
+        # can the ENDING state: it is released before the queue moves.
         self._playing = False
         # True for the whole of teardown(): a track-end hop that lands
         # meanwhile must not start the idle timer.
         self._disconnecting = False
-        # the playing track's song, audio probe and ended-by-us flag,
-        # replaced as one record when a track is handed to the voice
-        # client
+        # the playing track's record, replaced whole when a track is
+        # handed to the voice client
         self._track: Optional[_PlayingTrack] = None
 
     # -- state -------------------------------------------------------
@@ -202,17 +210,39 @@ class Playback:
             return PlaybackState.STARTING
         if self.is_active():
             return PlaybackState.ACTIVE
+        if self._awaits_track_end():
+            return PlaybackState.ENDING
         return PlaybackState.IDLE
+
+    def _awaits_track_end(self) -> bool:
+        """True while the end of the track last handed over is awaited
+        on the guild's current voice client. Once the bot has left
+        voice or holds another client, the next request restarts the
+        cut-off track from the head of the queue."""
+        track = self._track
+        return (
+            track is not None
+            and track.end_awaited
+            and track.client is self._voice_client()
+        )
+
+    def _release_awaited_end(self):
+        """The end of the track last handed over is no longer awaited:
+        it has been handled, or something else has moved on from it."""
+        if self._track is not None:
+            self._track.end_awaited = False
 
     # -- start token -------------------------------------------------
 
     def _claim_start(self) -> int:
         """Commits to a start: bumps the generation, which supersedes
         any pending start, and marks the new one pending. A track a
-        skip picked for an earlier track's end is not this one's next.
+        skip picked for an earlier track's end is not this one's next,
+        and that earlier end is no longer awaited: its hop is overtaken.
         """
         self._generation += 1
         self._start_pending = True
+        self._release_awaited_end()
         self._next_song = None
         return self._generation
 
@@ -262,6 +292,10 @@ class Playback:
             return
 
         self._invalidate_start()
+        # released here too: with no track behind the ended one, the
+        # advance claims no start. Not marked as ended by us - a track
+        # that ended having played nothing had already failed.
+        self._release_awaited_end()
         self._advance(forced)
 
     def back(self, song: "Song"):
@@ -286,13 +320,17 @@ class Playback:
         # current
         self._invalidate_start()
 
+        # marked whatever the voice client reads: a track that ended on
+        # its own a moment ago still has its hop to come, and after a
+        # stop that hop is no failed track's
+        self._mark_ended_by_us()
+
         if not self.is_active():
             return
 
         # stopping an active voice client runs an `after` callback;
         # its _advance() finds the queue empty and idle, so
         # save_backup() keeps this snapshot
-        self._mark_ended_by_us()
         self._voice_client().stop()
 
     def toggle_pause(self) -> PauseState:
@@ -381,6 +419,8 @@ class Playback:
             # a newer track has already started: it is not this
             # callback's to end
             return
+        # before anything else, in every branch below
+        self._release_awaited_end()
         if self._voice_client() is None:
             # discord.py tore the connection down from outside and
             # stopped the player on its way: the track was cut off,
@@ -439,6 +479,7 @@ class Playback:
         stop()): that end is never a failure."""
         if self._track is not None:
             self._track.ended_by_us = True
+        self._release_awaited_end()
 
     def _hand_over_to(self, song: "Song"):
         """With a track active, picks `song` as the next one and stops
@@ -505,11 +546,15 @@ class Playback:
         probe = None
         try:
             probe = _AudioProbe(self._make_source(song))
-            self._track = _PlayingTrack(song, probe)
-            self._voice_client().play(
+            client = self._voice_client()
+            self._track = _PlayingTrack(song, probe, client)
+            client.play(
                 probe,
                 after=self._track_end_callback(generation),
             )
+            # set only once accepted; the hop runs on this loop, so it
+            # cannot have come first
+            self._track.end_awaited = True
         except discord.ClientException:
             if probe is not None:
                 # play() refused it, so nothing else will clean it up

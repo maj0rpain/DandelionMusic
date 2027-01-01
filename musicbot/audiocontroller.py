@@ -375,8 +375,10 @@ class AudioController(object):
 
     def is_idle(self) -> bool:
         """True when a new track may be started: the voice client is
-        neither playing nor paused and no start is pending. Every
-        "start if idle" path asks this. Loop only."""
+        neither playing nor paused, no start is pending and no track's
+        end is awaited (one that ended on its own a moment ago is still
+        the head of the queue). Every "start if idle" path asks this.
+        Loop only."""
         return self.playback.state is PlaybackState.IDLE
 
     def track_history(self):
