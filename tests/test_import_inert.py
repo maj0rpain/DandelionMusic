@@ -208,6 +208,20 @@ print(json.dumps({"raised": raised}))
 """
 
 
+CURRENT_INDEX_PROBE = """
+import json
+
+from musicbot import library
+
+index = library.current()
+print(json.dumps({
+    "truthy": bool(index),
+    "root": index.root,
+    "generation": index.generation,
+}))
+"""
+
+
 # Run first in every probe, before anything imports config: config.config
 # does `from dotenv import find_dotenv`, so the stub must already be on
 # dotenv when it does. At module level, so a spawn worker re-importing
@@ -318,6 +332,13 @@ def test_entrypoint_wraps_stdout_and_stderr_before_running_the_bot(
         True,
         True,
     )
+
+
+def test_the_current_library_index_is_empty_before_any_build(tmp_path):
+    observed = _observed(
+        _run_in_fresh_interpreter(tmp_path, CURRENT_INDEX_PROBE)
+    )
+    assert observed == {"truthy": False, "root": None, "generation": 0}
 
 
 def test_music_bot_can_be_built_with_no_current_event_loop(tmp_path):

@@ -2,6 +2,9 @@
 
 **Admission**: the decision whether a request - a command, a player button click, a pick, or a reaction - may act now, and, for one that may bring the bot into voice, the join that follows it. A refused request does nothing; a join happens only after every check has admitted it.
 
+**Library index**: the bot's picture of the local music library as of one scan of the library folder: its artists, each artist's albums and each album's songs. A refresh makes a new one and never changes an old one, so a browse or search message keeps the one it was opened with.
+_Avoid_: library snapshot, index snapshot
+
 **Enrichment**: what is known about an artist or album beyond the library index itself: online listener counts, popularity and community tags, and cover art from the web or the files' embedded artwork. A browse screen draws without it and fills it in when it arrives.
 
 **Extraction lane** - one of the loader's dedicated extraction workers: the *preload lane* serves only preloads, so playback never waits behind a user-requested load in the *load lane*.

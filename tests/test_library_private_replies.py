@@ -10,6 +10,7 @@ from config import config
 from musicbot.commands import library as lc
 from discord_fakes import RecordingCtx, command_of
 from helpers import run
+from library_fakes import library_index, library_song
 
 
 def make_ctx(slash):
@@ -35,7 +36,7 @@ def make_ctx(slash):
     return ctx, sent
 
 
-INDEX = {"A": {"B": ["t"]}}
+INDEX = library_index({"A": {"B": [library_song("t")]}})
 
 
 def _search(monkeypatch, ctx, results):

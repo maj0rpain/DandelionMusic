@@ -3,10 +3,22 @@ import difflib
 import heapq
 import re
 import sys
+import threading
 from collections import Counter
+from dataclasses import dataclass
 import os
 from pathlib import Path, PurePath, PureWindowsPath
-from typing import Dict, List, NamedTuple, Optional, Tuple, TypeVar
+from typing import (
+    Dict,
+    Iterator,
+    List,
+    Mapping,
+    NamedTuple,
+    Optional,
+    Sequence,
+    Tuple,
+    TypeVar,
+)
 from urllib.parse import unquote_to_bytes
 
 from config import config
@@ -23,16 +35,6 @@ class LibrarySong(NamedTuple):
     bitrate: Optional[int]  # bits per second
     sample_rate: Optional[int]  # Hz
     bit_depth: Optional[int]  # bits per sample
-
-
-LibraryIndex = Dict[str, Dict[str, List[LibrarySong]]]
-
-_index: LibraryIndex = {}
-# The configured library root, resolved once per index build (off the
-# event loop); None when there is no usable library.
-_root: Optional[Path] = None
-# bumped by build_index right after a new index is swapped in
-_generation = 0
 
 
 _WALK_WARNING = "library: skipping unreadable"
@@ -87,98 +89,6 @@ def _make_song(path: Path) -> LibrarySong:
         sample_rate=tags.sample_rate,
         bit_depth=tags.bit_depth,
     )
-
-
-async def build_index_async() -> LibraryIndex:
-    """Coroutine callers (startup, commands) must use this, not
-    build_index() directly - it's a blocking filesystem walk, and this
-    codebase's rule (see loader.py's _run_sync) is that blocking I/O
-    never runs directly on the event loop."""
-    return await asyncio.get_running_loop().run_in_executor(None, build_index)
-
-
-def build_index() -> LibraryIndex:
-    """Synchronous - only call directly from a thread/process executor
-    (via build_index_async) or from non-async test scripts. Walks
-    config.MUSIC_LIBRARY_PATH (expected layout:
-    Artist/Album/song.ext) and rebuilds the in-memory index.
-    Returns the new index."""
-    global _index, _root, _generation
-    new_index: LibraryIndex = {}
-    root = (
-        Path(config.MUSIC_LIBRARY_PATH) if config.MUSIC_LIBRARY_PATH else None
-    )
-    root_is_dir = root is not None and _safe_is_dir(root)
-
-    new_root: Optional[Path] = None
-    if root_is_dir:
-        for artist_dir in _safe_iterdir(root):
-            if not _safe_is_dir(artist_dir):
-                continue
-            albums: Dict[str, List[LibrarySong]] = {}
-            for album_dir in _safe_iterdir(artist_dir):
-                if not _safe_is_dir(album_dir):
-                    continue
-                files = sorted(
-                    f
-                    for f in _safe_iterdir(album_dir)
-                    if _safe_is_file(f)
-                    and f.name.lower().endswith(config.LIBRARY_EXTENSIONS)
-                )
-                # sorted by filename (not the tag-derived title) so
-                # track-number-prefixed filenames ("01 - ...", "02 -
-                # ...") keep their natural album order
-                songs = [_make_song(f) for f in files]
-                if songs:
-                    albums[album_dir.name] = songs
-            if albums:
-                new_index[artist_dir.name] = albums
-        try:
-            new_root = root.resolve()
-        except OSError:
-            new_root = None
-
-    _index = new_index
-    _root = new_root
-    _generation += 1
-    return _index
-
-
-def get_index() -> LibraryIndex:
-    return _index
-
-
-def index_generation() -> int:
-    """How many indexes build_index has swapped in; it rises with each
-    build, after get_index() already returns the new index."""
-    return _generation
-
-
-def albums_of(index: LibraryIndex, artist: str) -> List[str]:
-    """The artist's album names in browse order (str.casefold); empty
-    for a missing artist. The one album-ordering rule, shared by the
-    browser's listing, sample_track and tracks_for (the discography
-    queue)."""
-    return sorted(index.get(artist, {}), key=str.casefold)
-
-
-def sample_track(
-    index: LibraryIndex, artist: str, album: Optional[str]
-) -> Optional[Tuple[str, str, str]]:
-    """One track to read tags and artwork off, for a scope of an index
-    snapshot: the album's first song at the album level, the first song
-    of the artist's first album (in albums_of order, as the
-    browser lists them) at the artist level. None for a missing artist
-    or album, or one with no songs."""
-    albums = index.get(artist)
-    if not albums:
-        return None
-    if album is None:
-        album = albums_of(index, artist)[0]
-    songs = albums.get(album)
-    if not songs:
-        return None
-    return (artist, album, songs[0].filename)
 
 
 class SearchResult(NamedTuple):
@@ -321,124 +231,85 @@ def _score(
     return matcher.ratio()
 
 
-def search(
-    index: LibraryIndex, query: str, limit: int = 5
-) -> List[SearchResult]:
-    """Ranks artists, albums and songs against one query string and
-    returns the closest `limit` matches, best first. Synchronous -
-    coroutine callers must use search_async()."""
-    query = query.casefold().strip()[:_MAX_QUERY_LEN]
-    if not query:
-        return []
-    # keep() below indexes the heap of the best `limit` scores, which
-    # a non-positive limit would leave permanently empty
-    if limit <= 0:
-        return []
+class LevelStats(NamedTuple):
+    """Aggregate facts about one browse level, derived purely from the
+    in-memory index - no filesystem or network access. Every field
+    except `tracks` is optional/empty when the underlying files carry
+    no usable tags."""
 
-    matcher = difflib.SequenceMatcher()
-    matcher.set_seq2(query)
-    # compiled once per search, not once per candidate
-    word = _word_pattern(query)
+    albums: Optional[int]  # None at the album level
+    tracks: int
+    runtime: Optional[int]  # seconds
+    year_min: Optional[int]
+    year_max: Optional[int]
+    formats: Tuple[str, ...]  # most common first
+    quality: Optional[str]  # stream descriptor, album level
+    genres: Tuple[str, ...]  # up to three, most common first
 
-    # scored and filtered as we go: a large library holds tens of
-    # thousands of entries and only a handful ever clear the floor, so
-    # nothing but a survivor is worth building a SearchResult (and its
-    # label) for
-    matches: List[SearchResult] = []
 
-    # The screening cutoff _score() prunes against. It starts at the
-    # floor and rises: once `limit` results are in hand, a candidate
-    # that cannot reach the weakest of them cannot appear in the
-    # returned list either, so there is no reason to score it exactly.
-    # This is what makes the O(1) bound above worth having - against
-    # the bare floor it rules out almost nothing for a query of
-    # ordinary length, and against a cutoff that has climbed to 0.8 it
-    # rules out nearly everything.
-    #
-    # `best` is a min-heap of the top `limit` scores, so best[0] is
-    # that weakest one. The comparison in _score() is strict, so an
-    # entry that ties it still survives to be ranked - which matters,
-    # because equal scores are separated by the tie-break below rather
-    # than by arrival order.
-    cutoff = _SCORE_FLOOR
-    best: List[float] = []
+def _quality(songs: Sequence[LibrarySong]) -> Optional[str]:
+    """Short stream descriptor for one album - "16-bit / 44.1 kHz" for
+    lossless, "320 kbps" for lossy. Picks the most common values so a
+    single oddly-encoded bonus track doesn't decide the label."""
+    depths = Counter(s.bit_depth for s in songs if s.bit_depth)
+    rates = Counter(s.sample_rate for s in songs if s.sample_rate)
+    if depths and rates:
+        depth = depths.most_common(1)[0][0]
+        rate = rates.most_common(1)[0][0] / 1000
+        return f"{depth}-bit / {rate:g} kHz"
+    bitrates = [s.bitrate for s in songs if s.bitrate]
+    if bitrates:
+        return f"{round(sum(bitrates) / len(bitrates) / 1000)} kbps"
+    return None
 
-    def keep(score: float) -> None:
-        nonlocal cutoff
-        if len(best) < limit:
-            heapq.heappush(best, score)
-        elif score > best[0]:
-            heapq.heapreplace(best, score)
-        else:
-            return
-        if len(best) == limit:
-            cutoff = best[0]
 
-    for artist, albums in index.items():
-        score = _score(matcher, word, query, artist, cutoff)
-        if score >= _SCORE_FLOOR:
-            matches.append(
-                SearchResult("artist", artist, None, None, artist, score)
-            )
-            keep(score)
-        for album, songs in albums.items():
-            score = _score(matcher, word, query, album, cutoff)
-            if score >= _SCORE_FLOOR:
-                matches.append(
-                    SearchResult(
-                        "album",
-                        artist,
-                        album,
-                        None,
-                        f"{album} \u2014 {artist}",
-                        score,
-                    )
-                )
-                keep(score)
-            for song in songs:
-                score = _score(matcher, word, query, song.title, cutoff)
-                if score >= _SCORE_FLOOR:
-                    matches.append(
-                        SearchResult(
-                            "song",
-                            artist,
-                            album,
-                            song.filename,
-                            f"{song.title} \u2014 {artist}",
-                            score,
-                        )
-                    )
-                    keep(score)
-
-    matches.sort(
-        key=lambda r: (-r.score, _KIND_ORDER[r.kind], r.label.casefold())
+def _aggregate(
+    songs: Sequence[LibrarySong], albums: Optional[int] = None
+) -> LevelStats:
+    durations = [s.duration for s in songs if s.duration]
+    years = [s.year for s in songs if s.year]
+    formats = Counter(s.fmt for s in songs if s.fmt)
+    genres = Counter(
+        s.genre.strip() for s in songs if s.genre and s.genre.strip()
     )
-    return matches[:limit]
-
-
-async def search_async(
-    index: LibraryIndex, query: str, limit: int = 5
-) -> List[SearchResult]:
-    """Coroutine callers must use this, not search() directly - it
-    scores every entry in the index, which is tens of thousands of
-    SequenceMatcher ratios on a large library, and this codebase's
-    rule (see loader.py's _run_sync) is that blocking work never runs
-    directly on the event loop."""
-    return await asyncio.get_running_loop().run_in_executor(
-        None, search, index, query, limit
+    return LevelStats(
+        albums=albums,
+        tracks=len(songs),
+        runtime=sum(durations) if durations else None,
+        year_min=min(years) if years else None,
+        year_max=max(years) if years else None,
+        formats=tuple(fmt for fmt, _ in formats.most_common()),
+        quality=_quality(songs),
+        genres=tuple(genre for genre, _ in genres.most_common(3)),
     )
 
 
-FILE_SCHEME = "file://"
+class _Album(NamedTuple):
+    """One album as an index holds it."""
+
+    songs: Tuple[LibrarySong, ...]  # in file-name order
+    stats: LevelStats
 
 
-def library_root() -> Path:
-    """The root build_index stored, else the resolved
-    config.MUSIC_LIBRARY_PATH."""
-    root = _root
-    if root is None:
-        root = Path(config.MUSIC_LIBRARY_PATH).resolve()
-    return root
+class _Artist(NamedTuple):
+    """One artist as an index holds it."""
+
+    albums: Dict[str, _Album]  # in the order the index was given
+    album_order: Tuple[str, ...]  # in browse order
+    stats: LevelStats
+
+
+def _make_artist(albums: Mapping[str, Sequence[LibrarySong]]) -> _Artist:
+    records = {
+        name: _Album(tuple(songs), _aggregate(songs))
+        for name, songs in albums.items()
+    }
+    every_song = [song for album in records.values() for song in album.songs]
+    return _Artist(
+        albums=records,
+        album_order=tuple(sorted(records, key=str.casefold)),
+        stats=_aggregate(every_song, albums=len(records)),
+    )
 
 
 _P = TypeVar("_P", bound=PurePath)
@@ -449,12 +320,364 @@ def _track_path(root: _P, artist: str, album: str, filename: str) -> _P:
     return root / artist / album / filename
 
 
-def song_path(artist: str, album: str, filename: str) -> Path:
-    return _track_path(library_root(), artist, album, filename)
+def _root_or_configured(root: Optional[Path]) -> Path:
+    """`root`, else config.MUSIC_LIBRARY_PATH as it resolves now."""
+    if root is None:
+        return Path(config.MUSIC_LIBRARY_PATH).resolve()
+    return root
 
 
-def song_uri(artist: str, album: str, filename: str) -> str:
-    return song_path(artist, album, filename).as_uri()
+@dataclass(frozen=True, init=False, eq=False, repr=False)
+class LibraryIndex:
+    """The local music library as of one build: its artists, their
+    albums and the albums' songs, with the root and the generation of
+    that build. Immutable, so a message keeps the index it was opened
+    with across a `d!library refresh`.
+
+    Orders, counts and statistics are computed here, once: a build runs
+    on an executor thread, and the event loop and the search thread
+    then read the finished object without a lock."""
+
+    # the resolved folder it was built from; None without a usable one
+    root: Optional[Path]
+    # one more than that of the index it replaced
+    generation: int
+    # In the order given, which settles what casefolding does not: full
+    # search ties, and formats and genres with equal counts.
+    _artists: Dict[str, _Artist]
+    _artist_order: Tuple[str, ...]
+    _counts: Tuple[int, int, int]
+
+    def __init__(
+        self,
+        artists: Mapping[str, Mapping[str, Sequence[LibrarySong]]],
+        root: Optional[Path],
+        generation: int,
+    ):
+        """`artists` maps artist, then album, to that album's songs in
+        file-name order. It is copied."""
+        records = {
+            name: _make_artist(albums) for name, albums in artists.items()
+        }
+        counts = (
+            len(records),
+            sum(len(artist.albums) for artist in records.values()),
+            sum(artist.stats.tracks for artist in records.values()),
+        )
+        # a frozen dataclass's own __init__ assigns its fields this way
+        assign = object.__setattr__
+        assign(self, "root", root)
+        assign(self, "generation", generation)
+        assign(self, "_artists", records)
+        assign(self, "_artist_order", tuple(sorted(records, key=str.casefold)))
+        assign(self, "_counts", counts)
+
+    def __bool__(self) -> bool:
+        return bool(self._artists)
+
+    def artists(self) -> Tuple[str, ...]:
+        """The artist names in browse order (str.casefold). The one
+        artist-ordering rule."""
+        return self._artist_order
+
+    def albums(self, artist: str) -> Tuple[str, ...]:
+        """The artist's album names in browse order (str.casefold);
+        empty for a missing artist. The one album-ordering rule."""
+        record = self._artists.get(artist)
+        return record.album_order if record else ()
+
+    def songs(self, artist: str, album: str) -> Tuple[LibrarySong, ...]:
+        """The album's songs in file-name order, which keeps the track
+        numbers' order - don't re-sort. Empty for a missing artist or
+        album."""
+        record = self._album(artist, album)
+        return record.songs if record else ()
+
+    def _album(self, artist: str, album: str) -> Optional[_Album]:
+        record = self._artists.get(artist)
+        return record.albums.get(album) if record else None
+
+    def tracks(
+        self,
+        artist: str,
+        album: Optional[str] = None,
+        filename: Optional[str] = None,
+    ) -> List[Tuple[str, str, str]]:
+        """The (artist, album, filename) triples one scope stands for: a
+        single song when `filename` is given, one album's tracks when
+        only `album` is, and the artist's whole discography when neither.
+
+        A song is returned as itself, without being looked up. That is
+        load-bearing rather than an oversight: a stale entry - a file
+        deleted from disk since the build - has to reach
+        process_local_tracks() so that queue_songs() (see
+        commands/library.py) can name it in its "skipped (file not
+        found)" report and tell the user to ask the owner to run
+        `d!lib refresh`. Dropping it here would give them "Queued 0
+        song(s)." and no reason why.
+
+        `filename` without `album` raises ValueError - the triple it
+        would have to build has no album component, so it could not name
+        a file.
+        """
+        if filename is not None:
+            if album is None:
+                raise ValueError("tracks(): filename requires album")
+            return [(artist, album, filename)]
+        albums = self.albums(artist) if album is None else (album,)
+        return [
+            (artist, name, song.filename)
+            for name in albums
+            for song in self.songs(artist, name)
+        ]
+
+    def sample(
+        self, artist: str, album: Optional[str]
+    ) -> Optional[Tuple[str, str, str]]:
+        """One track to read tags and artwork off: the album's first
+        song at the album level, the first song of the artist's first
+        album in browse order at the artist level. None for a missing
+        artist or album, or one with no songs."""
+        if album is None:
+            albums = self.albums(artist)
+            if not albums:
+                return None
+            album = albums[0]
+        songs = self.songs(artist, album)
+        if not songs:
+            return None
+        return (artist, album, songs[0].filename)
+
+    def path(self, artist: str, album: str, filename: str) -> Path:
+        """The track's path under this index's root, or under the
+        configured library path as it resolves now when the index has
+        no root."""
+        root = _root_or_configured(self.root)
+        return _track_path(root, artist, album, filename)
+
+    def counts(self) -> Tuple[int, int, int]:
+        """(artist_count, album_count, song_count)."""
+        return self._counts
+
+    def stats(self, artist: str, album: Optional[str] = None) -> LevelStats:
+        """The album's statistics, or the artist's when no album is
+        given; empty statistics for a missing name."""
+        if album is None:
+            artist_record = self._artists.get(artist)
+            if artist_record is None:
+                return _aggregate([], albums=0)
+            return artist_record.stats
+        album_record = self._album(artist, album)
+        return album_record.stats if album_record else _aggregate([])
+
+    def search(self, query: str, limit: int = 5) -> List[SearchResult]:
+        """Ranks artists, albums and songs against one query string and
+        returns the closest `limit` matches, best first. Synchronous -
+        coroutine callers must use search_async()."""
+        query = query.casefold().strip()[:_MAX_QUERY_LEN]
+        if not query:
+            return []
+        # keep() below indexes the heap of the best `limit` scores, which
+        # a non-positive limit would leave permanently empty
+        if limit <= 0:
+            return []
+
+        matcher = difflib.SequenceMatcher()
+        matcher.set_seq2(query)
+        # compiled once per search, not once per candidate
+        word = _word_pattern(query)
+
+        # scored and filtered as we go: a large library holds tens of
+        # thousands of entries and only a handful ever clear the floor, so
+        # nothing but a survivor is worth building a SearchResult (and its
+        # label) for
+        matches: List[SearchResult] = []
+
+        # The screening cutoff _score() prunes against. It starts at the
+        # floor and rises: once `limit` results are in hand, a candidate
+        # that cannot reach the weakest of them cannot appear in the
+        # returned list either, so there is no reason to score it exactly.
+        # This is what makes the O(1) bound above worth having - against
+        # the bare floor it rules out almost nothing for a query of
+        # ordinary length, and against a cutoff that has climbed to 0.8 it
+        # rules out nearly everything.
+        #
+        # `best` is a min-heap of the top `limit` scores, so best[0] is
+        # that weakest one. The comparison in _score() is strict, so an
+        # entry that ties it still survives to be ranked - which matters,
+        # because equal scores are separated by the tie-break below rather
+        # than by arrival order.
+        cutoff = _SCORE_FLOOR
+        best: List[float] = []
+
+        def keep(score: float) -> None:
+            nonlocal cutoff
+            if len(best) < limit:
+                heapq.heappush(best, score)
+            elif score > best[0]:
+                heapq.heapreplace(best, score)
+            else:
+                return
+            if len(best) == limit:
+                cutoff = best[0]
+
+        for artist, artist_record in self._artists.items():
+            score = _score(matcher, word, query, artist, cutoff)
+            if score >= _SCORE_FLOOR:
+                matches.append(
+                    SearchResult("artist", artist, None, None, artist, score)
+                )
+                keep(score)
+            for album, album_record in artist_record.albums.items():
+                score = _score(matcher, word, query, album, cutoff)
+                if score >= _SCORE_FLOOR:
+                    matches.append(
+                        SearchResult(
+                            "album",
+                            artist,
+                            album,
+                            None,
+                            f"{album} \u2014 {artist}",
+                            score,
+                        )
+                    )
+                    keep(score)
+                for song in album_record.songs:
+                    score = _score(matcher, word, query, song.title, cutoff)
+                    if score >= _SCORE_FLOOR:
+                        matches.append(
+                            SearchResult(
+                                "song",
+                                artist,
+                                album,
+                                song.filename,
+                                f"{song.title} \u2014 {artist}",
+                                score,
+                            )
+                        )
+                        keep(score)
+
+        matches.sort(
+            key=lambda r: (-r.score, _KIND_ORDER[r.kind], r.label.casefold())
+        )
+        return matches[:limit]
+
+    async def search_async(
+        self, query: str, limit: int = 5
+    ) -> List[SearchResult]:
+        """Coroutine callers must use this, not search() directly - it
+        scores every entry in the index, which is tens of thousands of
+        SequenceMatcher ratios on a large library, and this codebase's
+        rule (see loader.py's _run_sync) is that blocking work never
+        runs directly on the event loop."""
+        return await asyncio.get_running_loop().run_in_executor(
+            None, self.search, query, limit
+        )
+
+    # -- temporary read-only mapping access (#1581) -----------------
+    # For callers that still read the index as a nested mapping; goes
+    # with the last of them.
+
+    def __getitem__(self, artist: str) -> Dict[str, Tuple[LibrarySong, ...]]:
+        albums = self._artists[artist].albums
+        return {name: album.songs for name, album in albums.items()}
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(self._artists)
+
+    def get(self, artist: str, default=None):
+        return self[artist] if artist in self._artists else default
+
+    def keys(self):
+        return self._artists.keys()
+
+    def items(self):
+        return [(artist, self[artist]) for artist in self]
+
+
+# The index last swapped in; build_index replaces it, under the lock.
+_current = LibraryIndex({}, root=None, generation=0)
+_swap_lock = threading.Lock()
+
+
+def current() -> LibraryIndex:
+    """The index last swapped in; before the first build, an empty one
+    with no root and generation 0."""
+    return _current
+
+
+def _swap_in(
+    artists: Mapping[str, Mapping[str, Sequence[LibrarySong]]],
+    root: Optional[Path],
+) -> LibraryIndex:
+    """Makes the next index and swaps it in. The lock covers taking the
+    generation as well as the swap, so two builds finishing together get
+    different, rising numbers."""
+    global _current
+    with _swap_lock:
+        new_index = LibraryIndex(artists, root, _current.generation + 1)
+        _current = new_index
+    return new_index
+
+
+async def build_index_async() -> LibraryIndex:
+    """Coroutine callers (startup, commands) must use this, not
+    build_index() directly - it's a blocking filesystem walk, and this
+    codebase's rule (see loader.py's _run_sync) is that blocking I/O
+    never runs directly on the event loop."""
+    return await asyncio.get_running_loop().run_in_executor(None, build_index)
+
+
+def build_index() -> LibraryIndex:
+    """Synchronous - only call directly from a thread/process executor
+    (via build_index_async) or from non-async test scripts. Walks
+    config.MUSIC_LIBRARY_PATH (expected layout:
+    Artist/Album/song.ext), swaps in an index of what it found and
+    returns it. A build that raises swaps nothing."""
+    artists: Dict[str, Dict[str, List[LibrarySong]]] = {}
+    root = (
+        Path(config.MUSIC_LIBRARY_PATH) if config.MUSIC_LIBRARY_PATH else None
+    )
+    root_is_dir = root is not None and _safe_is_dir(root)
+
+    new_root: Optional[Path] = None
+    if root_is_dir:
+        for artist_dir in _safe_iterdir(root):
+            if not _safe_is_dir(artist_dir):
+                continue
+            albums: Dict[str, List[LibrarySong]] = {}
+            for album_dir in _safe_iterdir(artist_dir):
+                if not _safe_is_dir(album_dir):
+                    continue
+                files = sorted(
+                    f
+                    for f in _safe_iterdir(album_dir)
+                    if _safe_is_file(f)
+                    and f.name.lower().endswith(config.LIBRARY_EXTENSIONS)
+                )
+                # sorted by filename (not the tag-derived title) so
+                # track-number-prefixed filenames ("01 - ...", "02 -
+                # ...") keep their natural album order
+                songs = [_make_song(f) for f in files]
+                if songs:
+                    albums[album_dir.name] = songs
+            if albums:
+                artists[artist_dir.name] = albums
+        try:
+            new_root = root.resolve()
+        except OSError:
+            new_root = None
+
+    return _swap_in(artists, new_root)
+
+
+FILE_SCHEME = "file://"
+
+
+def library_root() -> Path:
+    """The current index's root, else the resolved
+    config.MUSIC_LIBRARY_PATH."""
+    return _root_or_configured(current().root)
 
 
 class LocalTrack(NamedTuple):
@@ -587,112 +810,65 @@ def track_path_from_uri(uri: str) -> Optional[Path]:
     return path if is_file else None
 
 
+# -- temporary (#1581) ------------------------------------------------
+# The free functions and accessors LibraryIndex and current() replace.
+# They stay until their last caller has moved.
+
+
+def get_index() -> LibraryIndex:
+    return current()
+
+
+def index_generation() -> int:
+    return current().generation
+
+
+def albums_of(index: LibraryIndex, artist: str) -> List[str]:
+    return list(index.albums(artist))
+
+
+def sample_track(
+    index: LibraryIndex, artist: str, album: Optional[str]
+) -> Optional[Tuple[str, str, str]]:
+    return index.sample(artist, album)
+
+
+def search(
+    index: LibraryIndex, query: str, limit: int = 5
+) -> List[SearchResult]:
+    return index.search(query, limit)
+
+
+async def search_async(
+    index: LibraryIndex, query: str, limit: int = 5
+) -> List[SearchResult]:
+    return await index.search_async(query, limit)
+
+
 def tracks_for(
     index: LibraryIndex,
     artist: str,
     album: Optional[str] = None,
     filename: Optional[str] = None,
 ) -> List[Tuple[str, str, str]]:
-    """The (artist, album, filename) triples one scope stands for: a
-    single song when `filename` is given, one album's tracks when only
-    `album` is, and the artist's whole discography when neither.
-
-    A song is returned as itself, without being looked up in the
-    index. That is load-bearing rather than an oversight: a stale
-    entry - a file deleted from disk since the last build_index() -
-    has to reach process_local_tracks() so that queue_songs() (see
-    commands/library.py) can name it in its "skipped (file not found)"
-    report and tell the user to ask the owner to run `d!lib refresh`.
-    Dropping it here would give them "Queued 0 song(s)." and no reason
-    why.
-
-    `filename` without `album` raises ValueError - the triple it would
-    have to build has no album component, so it could not name a file.
-    """
-    if filename is not None:
-        if album is None:
-            raise ValueError("tracks_for(): filename requires album")
-        return [(artist, album, filename)]
-    albums = index.get(artist, {})
-    if album is not None:
-        return [
-            (artist, album, song.filename) for song in albums.get(album, [])
-        ]
-    return [
-        (artist, album_name, song.filename)
-        for album_name in albums_of(index, artist)
-        for song in albums[album_name]
-    ]
+    return index.tracks(artist, album, filename)
 
 
 def counts(index: LibraryIndex) -> Tuple[int, int, int]:
-    """Returns (artist_count, album_count, song_count)."""
-    artist_count = len(index)
-    album_count = sum(len(albums) for albums in index.values())
-    song_count = sum(
-        len(songs) for albums in index.values() for songs in albums.values()
-    )
-    return artist_count, album_count, song_count
-
-
-class LevelStats(NamedTuple):
-    """Aggregate facts about one browse level, derived purely from the
-    in-memory index - no filesystem or network access. Every field
-    except `tracks` is optional/empty when the underlying files carry
-    no usable tags."""
-
-    albums: Optional[int]  # None at the album level
-    tracks: int
-    runtime: Optional[int]  # seconds
-    year_min: Optional[int]
-    year_max: Optional[int]
-    formats: Tuple[str, ...]  # most common first
-    quality: Optional[str]  # stream descriptor, album level
-    genres: Tuple[str, ...]  # up to three, most common first
-
-
-def _quality(songs: List[LibrarySong]) -> Optional[str]:
-    """Short stream descriptor for one album - "16-bit / 44.1 kHz" for
-    lossless, "320 kbps" for lossy. Picks the most common values so a
-    single oddly-encoded bonus track doesn't decide the label."""
-    depths = Counter(s.bit_depth for s in songs if s.bit_depth)
-    rates = Counter(s.sample_rate for s in songs if s.sample_rate)
-    if depths and rates:
-        depth = depths.most_common(1)[0][0]
-        rate = rates.most_common(1)[0][0] / 1000
-        return f"{depth}-bit / {rate:g} kHz"
-    bitrates = [s.bitrate for s in songs if s.bitrate]
-    if bitrates:
-        return f"{round(sum(bitrates) / len(bitrates) / 1000)} kbps"
-    return None
-
-
-def _aggregate(
-    songs: List[LibrarySong], albums: Optional[int] = None
-) -> LevelStats:
-    durations = [s.duration for s in songs if s.duration]
-    years = [s.year for s in songs if s.year]
-    formats = Counter(s.fmt for s in songs if s.fmt)
-    genres = Counter(
-        s.genre.strip() for s in songs if s.genre and s.genre.strip()
-    )
-    return LevelStats(
-        albums=albums,
-        tracks=len(songs),
-        runtime=sum(durations) if durations else None,
-        year_min=min(years) if years else None,
-        year_max=max(years) if years else None,
-        formats=tuple(fmt for fmt, _ in formats.most_common()),
-        quality=_quality(songs),
-        genres=tuple(genre for genre, _ in genres.most_common(3)),
-    )
+    return index.counts()
 
 
 def artist_stats(index: LibraryIndex, artist: str) -> LevelStats:
-    albums = index.get(artist, {})
-    songs = [song for album in albums.values() for song in album]
-    return _aggregate(songs, albums=len(albums))
+    return index.stats(artist)
 
 
 def album_stats(index: LibraryIndex, artist: str, album: str) -> LevelStats:
-    return _aggregate(index.get(artist, {}).get(album, []))
+    return index.stats(artist, album)
+
+
+def song_path(artist: str, album: str, filename: str) -> Path:
+    return current().path(artist, album, filename)
+
+
+def song_uri(artist: str, album: str, filename: str) -> str:
+    return song_path(artist, album, filename).as_uri()

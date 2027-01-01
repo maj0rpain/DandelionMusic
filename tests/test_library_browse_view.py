@@ -45,15 +45,17 @@ from discord_fakes import (
     make_bot,
 )
 from helpers import attribute_names, imported_names, run
-from library_fakes import external_stats, library_song
+from library_fakes import external_stats, library_index, library_song
 
-INDEX = {
-    "Radiohead": {
-        "OK Computer": [library_song("Airbag"), library_song("Lucky")],
-        "Kid A": [library_song("Zoo")],
-    },
-    "The Beatles": {"Abbey Road": [library_song("Come Together")]},
-}
+INDEX = library_index(
+    {
+        "Radiohead": {
+            "OK Computer": [library_song("Airbag"), library_song("Lucky")],
+            "Kid A": [library_song("Zoo")],
+        },
+        "The Beatles": {"Abbey Road": [library_song("Come Together")]},
+    }
+)
 
 COVER = Enrichment(
     stats=None, art=ArtInfo(url=None, data=b"\x89PNG", extension="png")
@@ -357,7 +359,7 @@ def test_url_art_becomes_the_thumbnail_without_attachments():
 
 def test_empty_frame_becomes_the_library_empty_text():
     async def scenario():
-        view = make_view({})
+        view = make_view(library_index({}))
         interaction = EditingInteraction()
         await view.render(interaction)
         return interaction.edits[0]["embed"]
@@ -393,9 +395,9 @@ def test_queue_and_back_are_present_exactly_below_the_root():
 
 
 # thirty artists: two pages of the root's Select
-PAGED = {
-    f"Artist {n:02}": {"Album": [library_song("Song")]} for n in range(30)
-}
+PAGED = library_index(
+    {f"Artist {n:02}": {"Album": [library_song("Song")]} for n in range(30)}
+)
 
 
 def test_failed_descend_is_undone(monkeypatch):
@@ -614,9 +616,9 @@ def test_queue_click_during_enrichment_edit_queues_the_level(monkeypatch):
 
 
 # one artist, thirty albums: two pages of the artist level's Select
-PAGED_ALBUMS = {
-    "Artist": {f"Album {n:02}": [library_song("Song")] for n in range(30)}
-}
+PAGED_ALBUMS = library_index(
+    {"Artist": {f"Album {n:02}": [library_song("Song")] for n in range(30)}}
+)
 
 
 def test_page_click_during_enrichment_edit_turns_the_page_once(monkeypatch):
@@ -981,7 +983,7 @@ def select_labels(view, kind=LibrarySelect):
 
 
 def test_browse_select_cuts_a_non_bmp_artist_label_to_the_limit():
-    view = make_view({EMOJI60: {"Album": [library_song("S")]}})
+    view = make_view(library_index({EMOJI60: {"Album": [library_song("S")]}}))
 
     (label,) = select_labels(view)
 
@@ -990,10 +992,12 @@ def test_browse_select_cuts_a_non_bmp_artist_label_to_the_limit():
 
 def test_browse_select_keeps_99_units_and_cuts_100_with_an_ellipsis():
     view = make_view(
-        {
-            "a" * 99: {"Album": [library_song("S")]},
-            "b" * 100: {"Album": [library_song("S")]},
-        }
+        library_index(
+            {
+                "a" * 99: {"Album": [library_song("S")]},
+                "b" * 100: {"Album": [library_song("S")]},
+            }
+        )
     )
 
     assert sorted(select_labels(view)) == ["a" * 99, "b" * 99 + "…"]
@@ -1007,9 +1011,9 @@ def test_clicking_a_cut_song_option_queues_that_track(monkeypatch):
         queued.extend(triples)
 
     monkeypatch.setattr(library_commands, "queue_songs", queue_songs)
-    index = {
-        "Artist": {"Album": [library_song("Other"), library_song(EMOJI60)]}
-    }
+    index = library_index(
+        {"Artist": {"Album": [library_song("Other"), library_song(EMOJI60)]}}
+    )
 
     async def scenario():
         view = make_view(index)
@@ -1458,7 +1462,7 @@ def test_a_library_pick_that_loads_everything_reports_the_count(monkeypatch):
 def test_enrichment_is_resolved_on_the_views_snapshot_not_the_librarys(
     monkeypatch,
 ):
-    other = {"Elsewhere": {"Album": [library_song("Song")]}}
+    other = library_index({"Elsewhere": {"Album": [library_song("Song")]}})
     monkeypatch.setattr(library_commands.library, "get_index", lambda: other)
 
     async def scenario():

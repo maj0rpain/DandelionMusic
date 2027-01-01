@@ -7,16 +7,18 @@ from musicbot import library, library_browse, library_session
 from musicbot.library_metadata import ArtInfo, Enrichment
 from musicbot.library_session import BrowseSession, stat_fields
 from helpers import imported_names, imported_roots, type_checking_imports
-from library_fakes import external_stats, library_song
+from library_fakes import external_stats, library_index, library_song
 
-INDEX = {
-    "Radiohead": {
-        "OK Computer": [library_song("Airbag", year=1997, genre="Rock")],
-        "Kid A": [library_song("Zoo")],
-    },
-    "The Beatles": {"Abbey Road": [library_song("Come Together")]},
-    "Aphex Twin": {"Drukqs": [library_song("Avril")]},
-}
+INDEX = library_index(
+    {
+        "Radiohead": {
+            "OK Computer": [library_song("Airbag", year=1997, genre="Rock")],
+            "Kid A": [library_song("Zoo")],
+        },
+        "The Beatles": {"Abbey Road": [library_song("Come Together")]},
+        "Aphex Twin": {"Drukqs": [library_song("Avril")]},
+    }
+)
 
 
 def session(index=INDEX, page_size=2):
@@ -220,7 +222,7 @@ class TestFrameText:
 
     def test_long_names_are_trimmed(self):
         name = "x" * 300
-        s = session({name: {name: [library_song("s")]}})
+        s = session(library_index({name: {name: [library_song("s")]}}))
         s.descend(name)
         f = s.frame()
         assert f.title == "\U0001f464 " + "x" * 252 + "…"
@@ -228,7 +230,7 @@ class TestFrameText:
         assert s.frame().title == "\U0001f4bf " + "x" * 252 + "…"
 
     def test_empty_level(self):
-        f = session({}).frame()
+        f = session(library_index({})).frame()
         assert f.empty is True
         assert f.fields == () and f.description is None
         assert f.entries == []
@@ -292,7 +294,7 @@ class TestTheSeam:
 class TestTrimAndFormat:
     def test_non_bmp_title_fits_the_embed_title_limit(self):
         name = "x" + "\U0001f600" * 255
-        s = session({name: {"Album": [library_song("S")]}})
+        s = session(library_index({name: {"Album": [library_song("S")]}}))
         s.descend(name)
         title = s.frame().title
         assert len(title.encode("utf-16-le")) // 2 <= 256
@@ -300,7 +302,7 @@ class TestTrimAndFormat:
 
     def test_footer_breadcrumb_is_not_trimmed(self):
         name = "x" * 255
-        s = session({name: {"Album": [library_song("S")]}})
+        s = session(library_index({name: {"Album": [library_song("S")]}}))
         s.descend(name)
         assert name in s.frame().footer
 
