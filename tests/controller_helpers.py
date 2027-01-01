@@ -24,11 +24,14 @@ async def sleep_forever(started):
 
 async def _settle(controller=None):
     # lets the preload task the controller scheduled run to the end;
-    # given the controller, waits until it has no task left pending
+    # given the controller, waits until it has no task left pending and
+    # its queue backup is on disk
     for _ in range(10):
         await asyncio.sleep(0)
     while controller is not None and controller._tasks:
         await asyncio.gather(*controller._tasks)
+    if controller is not None:
+        await controller.backup.flush()
 
 
 def _songs(controller, *titles):
@@ -60,12 +63,14 @@ def _queue(controller, *titles):
 
 def _run(controller, scenario):
     """Runs `scenario()` on a fresh event loop the controller's bot
-    uses, lets the loop settle afterwards, and returns its result."""
+    uses, lets the loop settle and the queue backup reach the disk
+    afterwards, and returns its result."""
 
     async def main():
         controller.bot.loop = asyncio.get_running_loop()
         result = await scenario()
         await _settle()
+        await controller.backup.flush()
         return result
 
     return run(main())
@@ -148,14 +153,17 @@ def _backup_path(controller, tmp_path):
 
 
 def _backup(controller, tmp_path):
-    """The titles of the queued songs the queue backup's file holds."""
+    """The titles of the queued songs the queue backup's file holds.
+    Inside a running loop, await `controller.backup.flush()` first."""
     record = json.loads(_backup_path(controller, tmp_path).read_text("utf-8"))
     return [song["title"] for song in record["queue"]]
 
 
 def _save_backup(controller):
     """Writes the queue backup and nothing else; it skips the write
-    only when the queue is empty and nothing is playing."""
+    only when the queue is empty and nothing is playing. With a loop
+    running the file is written once `controller.backup.flush()`
+    returns, with none, at once."""
     controller.playback.save_backup()
 
 

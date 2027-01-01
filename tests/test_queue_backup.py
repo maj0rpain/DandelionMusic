@@ -7,9 +7,12 @@ record. Never regenerate it: a pickle names its classes by module path,
 so its test is the one that fails when one of them is moved or renamed.
 """
 
+import asyncio
 import json
 import os
 import pickle
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -20,7 +23,7 @@ from musicbot.playlists import PlaylistRef, SavedEntry
 from musicbot.queue_backup import BackupUnreadable, QueueBackup
 from musicbot.settings import SavedPlaylist
 from musicbot.song import Song
-from helpers import REPO_ROOT, assert_logged_with_traceback
+from helpers import REPO_ROOT, assert_logged_with_traceback, run
 
 PAGE = "https://example.invalid/full"
 STREAM = "https://stream.invalid/full"
@@ -462,6 +465,20 @@ def test_the_json_file_wins_over_a_pickle_beside_it(backup, content):
             backup.load()
 
 
+async def _save_and_flush(backup, playlist):
+    backup.save(playlist)
+    await backup.flush()
+
+
+@pytest.fixture(params=["a loop running", "no loop"])
+def save(request):
+    """Saves a playlist and has it written, with an event loop running
+    and with none: `save(backup, playlist)`."""
+    if request.param == "no loop":
+        return QueueBackup.save
+    return lambda backup, playlist: run(_save_and_flush(backup, playlist))
+
+
 def _tmp_path(backup):
     return backup.path.with_name(backup.path.name + ".tmp")
 
@@ -491,11 +508,13 @@ def test_a_legacy_pickle_that_cannot_be_removed_is_ignored(backup, capsys):
     assert capsys.readouterr().err == ""
 
 
-def test_a_failed_write_leaves_the_legacy_pickle_loadable(backup, monkeypatch):
+def test_a_failed_write_leaves_the_legacy_pickle_loadable(
+    backup, monkeypatch, save
+):
     _plant_legacy(backup, _playlist())
     _fail_replace(monkeypatch, OSError("disk full"))
 
-    backup.save(Playlist())
+    save(backup, Playlist())
 
     assert list(backup.load().names) == ["Played", "Full"]
 
@@ -504,21 +523,24 @@ def test_a_failed_write_leaves_the_legacy_pickle_loadable(backup, monkeypatch):
     "error", [OSError("disk full"), RuntimeError("a bug")]
 )
 def test_a_failed_write_keeps_the_previous_file_and_no_temp_file(
-    backup, monkeypatch, error
+    backup, monkeypatch, save, error
 ):
-    backup.save(_playlist())
+    save(backup, _playlist())
     _fail_replace(monkeypatch, error)
 
-    backup.save(Playlist())
+    save(backup, Playlist())
 
     assert json.loads(backup.path.read_text(encoding="utf-8")) == RECORD
+    assert list(backup.load().names) == ["Played", "Full"]
     assert not _tmp_path(backup).exists()
 
 
-def test_an_os_error_write_failure_logs_one_line(backup, monkeypatch, capsys):
+def test_an_os_error_write_failure_logs_one_line(
+    backup, monkeypatch, capsys, save
+):
     _fail_replace(monkeypatch, OSError("disk full"))
 
-    backup.save(_playlist())
+    save(backup, _playlist())
 
     (line,) = capsys.readouterr().err.strip().splitlines()
     assert line == (
@@ -527,23 +549,27 @@ def test_an_os_error_write_failure_logs_one_line(backup, monkeypatch, capsys):
     )
 
 
-def test_a_temp_file_that_cannot_be_opened_is_a_failed_write(backup, capsys):
+def test_a_temp_file_that_cannot_be_opened_is_a_failed_write(
+    backup, capsys, save
+):
     _tmp_path(backup).mkdir()
 
-    backup.save(_playlist())
+    save(backup, _playlist())
 
     assert len(capsys.readouterr().err.strip().splitlines()) == 1
     assert backup.load() is None
 
 
-def test_a_queue_that_cannot_be_serialised_logs_a_traceback(backup, capsys):
-    backup.save(_playlist())
+def test_a_queue_that_cannot_be_serialised_logs_a_traceback(
+    backup, capsys, save
+):
+    save(backup, _playlist())
     playlist = Playlist()
     song = _full_song()
     song.download_info = {"id": object()}
     playlist.add(song)
 
-    backup.save(playlist)
+    save(backup, playlist)
 
     assert_logged_with_traceback(
         capsys.readouterr().err,
@@ -553,13 +579,326 @@ def test_a_queue_that_cannot_be_serialised_logs_a_traceback(backup, capsys):
     assert not _tmp_path(backup).exists()
 
 
-def test_a_song_that_is_no_song_logs_a_traceback(backup, capsys):
+def test_a_song_that_is_no_song_logs_a_traceback(backup, capsys, save):
     playlist = Playlist()
     playlist.add(None)
 
-    backup.save(playlist)
+    save(backup, playlist)
 
     assert_logged_with_traceback(
         capsys.readouterr().err, "Queue backup write failed in guild"
     )
     assert backup.load() is None
+
+
+class _WatchedInfo(dict):
+    """Download info recording the thread that serialises it."""
+
+    def __init__(self, threads):
+        super().__init__(id="watched")
+        self._threads = threads
+
+    def items(self):
+        self._threads.append(threading.get_ident())
+        return super().items()
+
+
+@pytest.fixture
+def write_threads(monkeypatch):
+    """(a playlist to save, the threads that serialised it, the threads
+    that put a file in place)."""
+    serialised, replaced = [], []
+    replace = os.replace
+
+    def recording(*args):
+        replaced.append(threading.get_ident())
+        replace(*args)
+
+    monkeypatch.setattr(os, "replace", recording)
+    song = _bare_song()
+    song.download_info = _WatchedInfo(serialised)
+    playlist = Playlist()
+    playlist.add(song)
+    return playlist, serialised, replaced
+
+
+def test_with_a_loop_running_a_save_serialises_and_writes_off_its_thread(
+    backup, write_threads
+):
+    playlist, serialised, replaced = write_threads
+
+    run(_save_and_flush(backup, playlist))
+
+    # run() runs the loop in this thread
+    assert len(replaced) == 1
+    assert threading.get_ident() not in serialised + replaced
+    assert set(serialised) == set(replaced)
+
+
+def test_with_no_loop_running_a_save_writes_in_the_calling_thread(
+    backup, write_threads
+):
+    playlist, serialised, replaced = write_threads
+
+    backup.save(playlist)
+
+    assert set(serialised) == set(replaced) == {threading.get_ident()}
+
+
+def _names(*names):
+    """A playlist told apart by its track names."""
+    playlist = Playlist()
+    for name in names:
+        playlist.add_name(name)
+    return playlist
+
+
+def _written_names(backup):
+    """The track names in the file itself, whatever load() answers."""
+    return json.loads(backup.path.read_text(encoding="utf-8"))["names"]
+
+
+def test_a_save_is_the_state_at_the_call(backup, held_write):
+    playlist = _playlist()
+
+    async def scenario():
+        backup.save(playlist)
+        song = playlist.playque[0]
+        song.title = "changed"
+        song.saved_entry = None
+        song.download_info = None
+        playlist.playque.clear()
+        playlist.add_name("later")
+        playlist.loop = LoopMode.OFF
+        held_write.release()
+        await backup.flush()
+
+    run(scenario())
+
+    assert json.loads(backup.path.read_text(encoding="utf-8")) == RECORD
+
+
+def test_only_the_latest_save_during_a_held_write_is_written_next(
+    backup, held_write
+):
+    backup.path.write_text(json.dumps(RECORD), encoding="utf-8")
+
+    async def scenario():
+        backup.save(_names("first"))
+        await held_write.reached()
+        backup.save(_names("second"))
+        backup.save(_names("third"))
+        during = _written_names(backup)
+        held_write.release()
+        await backup.flush()
+        return during
+
+    assert run(scenario()) == ["Played", "Full"]
+    written = [json.loads(content)["names"] for content in held_write.written]
+    assert written == [["first"], ["third"]]
+    assert _written_names(backup) == ["third"]
+
+
+def test_load_answers_from_the_newest_unfinished_save(backup, held_write):
+    async def scenario():
+        backup.save(_playlist())
+        await held_write.reached()
+        writing = backup.load()
+        backup.save(_names("waiting"))
+        waiting = backup.load()
+        held_write.release()
+        return writing, waiting
+
+    writing, waiting = run(scenario())
+
+    full, _ = writing.queue
+    assert _fields(full) == _fields(_full_song())
+    assert full.download_info is not _full_song().download_info
+    assert writing.loop is LoopMode.ALL
+    assert list(waiting.names) == ["waiting"]
+
+
+@pytest.mark.parametrize(
+    "error", [OSError("disk full"), RuntimeError("a bug")]
+)
+def test_a_save_waiting_behind_a_failed_write_still_reaches_the_disk(
+    backup, held_write, error
+):
+    async def scenario():
+        held_write.error = error
+        backup.save(_names("failed"))
+        await held_write.reached()
+        backup.save(_names("waiting"))
+        held_write.release()
+        await backup.flush()
+
+    run(scenario())
+
+    assert _written_names(backup) == ["waiting"]
+
+
+def test_a_cancelled_flush_ends_only_its_own_wait(backup, held_write):
+    async def scenario():
+        backup.save(_names("held"))
+        await held_write.reached()
+        backup.save(_names("waiting"))
+        flush = asyncio.ensure_future(backup.flush())
+        await asyncio.sleep(0)
+        flush.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await flush
+        held_write.release()
+        await backup.flush()
+
+    run(scenario())
+
+    written = [json.loads(content)["names"] for content in held_write.written]
+    assert written == [["held"], ["waiting"]]
+    assert _written_names(backup) == ["waiting"]
+
+
+def test_two_backups_of_one_guild_never_overlap_their_writes(
+    backup, monkeypatch, capsys
+):
+    other = QueueBackup(1234, "'guild' (1234)")
+    events = []
+    replace = os.replace
+
+    def synced(_fd):
+        events.append(threading.get_ident())
+        # lets the other writer run between this one's open and replace
+        os.sched_yield()
+
+    def replaced(*args):
+        events.append(threading.get_ident())
+        replace(*args)
+
+    monkeypatch.setattr(os, "fsync", synced)
+    monkeypatch.setattr(os, "replace", replaced)
+
+    async def scenario():
+        for _ in range(20):
+            backup.save(_playlist())
+            other.save(_playlist())
+            await asyncio.gather(backup.flush(), other.flush())
+
+    run(scenario())
+
+    # each write's sync is followed by its own replace
+    assert len(events) == 2 * 2 * 20
+    assert events[::2] == events[1::2]
+    assert capsys.readouterr().err == ""
+    assert json.loads(backup.path.read_text(encoding="utf-8")) == RECORD
+
+
+def test_a_write_held_by_another_backup_does_not_block_the_loop(
+    backup, held_write
+):
+    other = QueueBackup(1234, "'guild' (1234)")
+
+    async def scenario():
+        backup.save(_names("first"))
+        await held_write.reached()
+        # only this loop releases the held write, so a save or load
+        # that waited for it here would fail it
+        other.save(_names("second"))
+        answer = other.load()
+        held_write.release()
+        await backup.flush()
+        await other.flush()
+        return answer
+
+    assert list(run(scenario()).names) == ["second"]
+    assert _written_names(backup) == ["second"]
+
+
+def _end_a_loop_with_a_snapshot_waiting(backup, held_write):
+    """Ends an event loop while "written" is being written and
+    "waiting" waits behind it."""
+
+    async def release_as_the_loop_ends():
+        try:
+            await asyncio.Event().wait()
+        finally:
+            # every task of the loop, the writer too, is cancelled by now
+            held_write.release()
+
+    async def scenario():
+        backup.save(_names("written"))
+        await held_write.reached()
+        backup.save(_names("waiting"))
+        ending = asyncio.ensure_future(release_as_the_loop_ends())
+        await asyncio.sleep(0)
+        return ending
+
+    run(scenario())
+
+
+def test_a_snapshot_waiting_as_its_loop_ends_is_what_load_answers(
+    backup, held_write
+):
+    _end_a_loop_with_a_snapshot_waiting(backup, held_write)
+
+    assert _written_names(backup) == ["written"]
+    assert list(backup.load().names) == ["waiting"]
+
+
+def test_a_flush_on_a_new_loop_writes_the_snapshot_left_waiting(
+    backup, held_write
+):
+    _end_a_loop_with_a_snapshot_waiting(backup, held_write)
+
+    run(backup.flush())
+
+    assert _written_names(backup) == ["waiting"]
+
+
+@pytest.mark.parametrize("loop", ["a new loop", "no loop"])
+def test_a_save_after_the_loop_ended_writes_its_newer_snapshot(
+    backup, held_write, loop
+):
+    _end_a_loop_with_a_snapshot_waiting(backup, held_write)
+
+    if loop == "no loop":
+        backup.save(_names("newer"))
+    else:
+        run(_save_and_flush(backup, _names("newer")))
+
+    assert _written_names(backup) == ["newer"]
+    assert list(backup.load().names) == ["newer"]
+
+
+def test_a_loop_closed_under_the_writer_leaves_its_snapshot_waiting(
+    backup, held_write
+):
+    async def scenario():
+        backup.save(_names("written"))
+        await held_write.reached()
+        backup.save(_names("waiting"))
+
+    loop = asyncio.new_event_loop()
+    # unlike run(), this cancels nothing: the writer task never ends
+    loop.run_until_complete(scenario())  # unbounded: bounded by reached()
+    loop.close()
+    held_write.release()
+
+    run(backup.flush())
+
+    assert _written_names(backup) == ["waiting"]
+
+
+def test_a_write_whose_thread_cannot_start_is_a_failed_write(backup, capsys):
+    backup.save(_names("previous"))
+
+    async def scenario():
+        executor = ThreadPoolExecutor()
+        executor.shutdown()
+        asyncio.get_running_loop().set_default_executor(executor)
+        await _save_and_flush(backup, _names("lost"))
+
+    run(scenario())
+
+    assert_logged_with_traceback(
+        capsys.readouterr().err, "Queue backup write failed in guild"
+    )
+    assert list(backup.load().names) == ["previous"]

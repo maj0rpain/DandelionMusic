@@ -73,10 +73,6 @@ def _run_playing(controller, scenario):
     _run(controller, main)
 
 
-def _backup_bytes(path):
-    return path.read_bytes() if path.exists() else None
-
-
 def _played(controller):
     return [
         source.original.url.rsplit("/", 1)[-1]
@@ -272,6 +268,7 @@ def test_a_late_teardown_callback_does_not_overwrite_the_stop_backup(
         await controller.ensure_playing()
         stale_after(None)
         await _settle()
+        await controller.backup.flush()
         frozen = _backup(controller, tmp_path)
         controller.skip()
         await _settle()
@@ -399,6 +396,7 @@ def _restore_while_active(controller, monkeypatch, tmp_path, pause):
         _save_backup(controller)
         if pause:
             controller.guild.voice_client.pause()
+        await controller.backup.flush()
         before = (controller.playlist, backup.read_bytes())
         result = controller.load_backup()
         await _settle()
@@ -651,13 +649,14 @@ def test_the_after_callback_only_hands_the_track_end_to_the_loop(
         assert error is None
         assert threads_seen == []
         assert _titles(controller) == ["first", "second"]
+        await controller.backup.flush()
         assert not _backup_path(controller, tmp_path).exists()
         ((_, _),) = fake_loop.calls
 
     _run(controller, scenario)
 
 
-def test_a_track_end_writes_the_queue_and_backup_only_on_the_loop(
+def test_a_track_end_changes_the_queue_on_the_loop_and_writes_off_it(
     threads_seen, controller, monkeypatch
 ):
     _fake_ffmpeg(monkeypatch)
@@ -670,12 +669,14 @@ def test_a_track_end_writes_the_queue_and_backup_only_on_the_loop(
     loop_thread = _run(controller, scenario)
 
     assert _played(controller) == ["first", "second"]
-    assert {name for name, _ in threads_seen} == {
-        "replace",
-        "next",
-        "add_name",
+    on_the_loop = {
+        name for name, thread in threads_seen if thread == loop_thread
     }
-    assert {thread for _, thread in threads_seen} == {loop_thread}
+    off_the_loop = {
+        name for name, thread in threads_seen if thread != loop_thread
+    }
+    assert on_the_loop == {"next", "add_name"}
+    assert off_the_loop == {"replace"}
 
 
 def _track_end_stderr(controller, capsys, monkeypatch, error):
@@ -811,23 +812,20 @@ def test_a_stop_skips_the_backup_after_the_hop(
 ):
     _fake_ffmpeg(monkeypatch)
     _queue(controller, "first", "second")
-    backup = _backup_path(controller, tmp_path)
 
     async def scenario():
         await controller.ensure_playing()
         controller.stop()
         # stop() snapshots the queue itself; what follows is the hop
-        snapshot = _backup_bytes(backup)
         threads_seen.clear()
         await _settle()
-        return snapshot
 
-    snapshot = _run(controller, scenario)
+    _run(controller, scenario)
 
-    # the hop ran - it advanced the emptied queue - and wrote no backup
+    # the hop ran - it advanced the emptied queue - and saved nothing:
+    # the backup is the one stop() made
     assert "next" in [name for name, _ in threads_seen]
-    after = _backup_bytes(backup)
-    assert after == snapshot
+    assert _backup(controller, tmp_path) == ["first", "second"]
     assert controller.guild.voice_client.stopped == 1
 
 
@@ -1069,13 +1067,10 @@ def test_a_stop_right_after_a_skip_plays_nothing_more(
 ):
     _fake_ffmpeg(monkeypatch)
     _queue(controller, "first", "second", "third")
-    backup = _backup_path(controller, tmp_path)
-    snapshots = []
 
     async def scenario(c):
         c.skip()
         c.stop()
-        snapshots.append(_backup_bytes(backup))
 
     _run_playing(controller, scenario)
 
@@ -1083,8 +1078,8 @@ def test_a_stop_right_after_a_skip_plays_nothing_more(
     assert _announced(controller) == ["first"]
     assert _titles(controller) == []
     assert controller.is_idle()
-    after = _backup_bytes(backup)
-    assert after == snapshots[0]
+    # the one stop() made
+    assert _backup(controller, tmp_path) == ["second", "third"]
 
 
 def test_a_disconnect_right_after_a_skip_starts_nothing(
@@ -1292,6 +1287,7 @@ def test_restore_after_an_external_disconnect_starts_the_cut_off_song(
     async def scenario():
         await _start_then_disconnect(controller)
         assert _titles(controller) == ["first"]
+        await controller.backup.flush()
         assert _backup(controller, tmp_path) == ["first"]
         await controller.udisconnect("test")
         _fresh_voice_client(controller)
@@ -1675,6 +1671,9 @@ def test_a_track_end_after_the_idle_timer_expired_starts_it_again(
         await controller.timer.start()
         await _settle()
         assert len(disconnects) == 1
+        # the disconnect, and the timer that ran it, end with the flush
+        await controller.backup.flush()
+        await _settle()
         after(None)
         await _settle()
         return disconnects
@@ -2850,6 +2849,70 @@ def test_a_disconnect_with_no_connection_returns_false(controller):
     assert _run(controller, lambda: controller.udisconnect("test")) is False
 
 
+async def _disconnect_with_the_write_held(controller, held_write):
+    """Disconnects, releasing the write of the stop's queue only once
+    the disconnect has done all it can without it. Returns whether the
+    disconnect waited for it, and the disconnect's finished task."""
+    await controller.ensure_playing()
+    task = asyncio.ensure_future(controller.udisconnect("test"))
+    await held_write.reached()
+    await _settle()
+    waited = not task.done()
+    held_write.release()
+    await asyncio.wait([task])
+    return waited, task
+
+
+@pytest.mark.parametrize("connected", [True, False])
+def test_a_disconnect_returns_with_the_stops_queue_on_disk(
+    controller, monkeypatch, tmp_path, held_write, connected
+):
+    _fake_ffmpeg(monkeypatch)
+    _queue(controller, "first", "second")
+
+    async def vanish():
+        if not connected:
+            controller.guild.voice_client = None
+
+    monkeypatch.setattr(controller.panel, "playback_ended", vanish)
+
+    async def scenario():
+        waited, task = await _disconnect_with_the_write_held(
+            controller, held_write
+        )
+        return waited, task.result(), _backup(controller, tmp_path)
+
+    assert _run(controller, scenario) == (
+        True,
+        connected,
+        ["first", "second"],
+    )
+
+
+def test_a_disconnect_that_raises_leaves_the_stops_queue_on_disk(
+    controller, monkeypatch, tmp_path, held_write
+):
+    _fake_ffmpeg(monkeypatch)
+    _queue(controller, "first", "second")
+
+    async def failing_disconnect(*, force=False):
+        raise RuntimeError("disconnect failed")
+
+    controller.guild.voice_client.disconnect = failing_disconnect
+
+    async def scenario():
+        waited, task = await _disconnect_with_the_write_held(
+            controller, held_write
+        )
+        return waited, str(task.exception()), _backup(controller, tmp_path)
+
+    assert _run(controller, scenario) == (
+        True,
+        "disconnect failed",
+        ["first", "second"],
+    )
+
+
 def test_two_concurrent_disconnects_both_succeed(controller, monkeypatch):
     _quick_goodbye(monkeypatch)
     guild = controller.guild
@@ -3123,7 +3186,8 @@ def _queue_history_and_backup(controller, tmp_path):
     )
 
 
-def _goodbye_snapshot(controller, tmp_path):
+async def _goodbye_snapshot(controller, tmp_path):
+    await controller.backup.flush()
     return (
         _queue_history_and_backup(controller, tmp_path),
         len(controller.guild.voice_client.played),
@@ -3566,14 +3630,14 @@ def test_requests_during_the_goodbye_are_refused_and_place_nothing(
 
     async def scenario():
         task = await _hold_goodbye(controller)
-        before = _goodbye_snapshot(controller, tmp_path)
+        before = await _goodbye_snapshot(controller, tmp_path)
         results = [
             (await controller.enqueue(extra[:1])).kind,
             (await controller.enqueue_next(extra[1])).kind,
             (await controller.process_local_tracks(batch, "test")).kind,
             controller.load_backup(),
         ]
-        after = _goodbye_snapshot(controller, tmp_path)
+        after = await _goodbye_snapshot(controller, tmp_path)
         await _end_goodbye(controller, task)
         return results, before, after
 
@@ -3600,10 +3664,10 @@ def test_prev_during_the_goodbye_is_refused_and_changes_nothing(
     async def scenario():
         task = await _hold_goodbye(controller)
         _old_track(controller)
-        before = _goodbye_snapshot(controller, tmp_path)
+        before = await _goodbye_snapshot(controller, tmp_path)
         result = controller.prev_song()
         await _settle()
-        after = _goodbye_snapshot(controller, tmp_path)
+        after = await _goodbye_snapshot(controller, tmp_path)
         await _end_goodbye(controller, task)
         return result, before, after
 
@@ -3760,10 +3824,12 @@ def test_restore_started_during_the_goodbye_is_refused_and_plays_nothing(
         loaded = controller.load_backup()
         task = asyncio.ensure_future(controller.udisconnect("test"))
         await _settle()
+        await controller.backup.flush()
         client = controller.guild.voice_client
         backup = _backup_path(controller, tmp_path).read_bytes()
         handed = len(client.played)
         restored = await controller.start_restored()
+        await controller.backup.flush()
         state = (
             len(client.played),
             _backup_path(controller, tmp_path).read_bytes(),

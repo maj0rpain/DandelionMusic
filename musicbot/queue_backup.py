@@ -9,10 +9,12 @@ file. Every key is always written, so a null is an ordinary value.
 The legacy format is the pickled `Playlist` itself. It is read only
 while a guild has no JSON file, and removed once that is written."""
 
+import asyncio
 import json
 import os
 import pickle
 import sys
+import threading
 from dataclasses import dataclass
 from datetime import datetime
 from enum import Enum
@@ -20,6 +22,7 @@ from pathlib import Path
 from traceback import print_exc
 from types import NoneType
 from typing import Optional, Sequence
+from weakref import WeakValueDictionary
 
 from musicbot.linkutils import SiteTypes
 from musicbot.playlist import LoopMode, Playlist
@@ -27,6 +30,12 @@ from musicbot.playlists import PlaylistRef, SavedEntry
 from musicbot.song import Song
 
 _VERSION = 1
+
+# One lock per file, shared by every QueueBackup of it: a guild can have
+# two for a while, as d!reset replaces its controller. An entry goes
+# once no QueueBackup holds its lock.
+_file_locks: "WeakValueDictionary[Path, threading.Lock]"
+_file_locks = WeakValueDictionary()
 
 
 class BackupUnreadable(Exception):
@@ -46,26 +55,94 @@ class RestoredQueue:
 
 
 class QueueBackup:
-    """One guild's queue backup, in the `backup` directory."""
+    """One guild's queue backup, in the `backup` directory.
+
+    `save()` only takes a snapshot; with an event loop running, one
+    writer task writes the newest snapshot in a thread, again until
+    there is none left."""
 
     def __init__(self, guild_id: int, log_label: str):
         self.path = Path("backup") / f"playlist_{guild_id}.json"
         self._legacy_path = self.path.with_suffix(".pickle")
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._log_label = log_label
+        self._file_lock = _file_locks.setdefault(self.path, threading.Lock())
+        # the last snapshot saved, and the last one whose write has
+        # finished, failed or not. Each is assigned by one side only,
+        # save() and the writing, so they need no lock between them
+        self._newest: Optional[dict] = None
+        self._finished: Optional[dict] = None
+        self._writer: Optional[asyncio.Task] = None
 
     def save(self, playlist: Playlist) -> None:
-        """Writes the playlist as it is now. Never raises: a failed
-        write is logged and keeps the previous backup."""
+        """Takes the playlist as it is now and has it written: in a
+        thread, or at once when no event loop is running. Never raises:
+        a failed write is logged and keeps the previous backup."""
         try:
-            self._write(_record(playlist))
+            self._newest = _record(playlist)
         except Exception as e:
-            print(
-                f"Queue backup write failed in guild {self._log_label}: {e!r}",
-                file=sys.stderr,
-            )
-            if not isinstance(e, OSError):
-                print_exc(file=sys.stderr)
+            self._log_failure(e)
+            return
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            self._write_newest()
+        else:
+            self._ensure_writer(loop)
+
+    async def flush(self) -> None:
+        """Returns once no snapshot is being written or waiting. Never
+        raises; cancelling it ends only this wait, not the writing."""
+        loop = asyncio.get_running_loop()
+        while self._unfinished() is not None:
+            # wait() neither cancels the writer nor raises its errors
+            await asyncio.wait([self._ensure_writer(loop)])
+
+    def _unfinished(self) -> Optional[dict]:
+        """The newest snapshot, unless its write has finished."""
+        newest = self._newest
+        return None if newest is self._finished else newest
+
+    def _ensure_writer(self, loop: asyncio.AbstractEventLoop) -> asyncio.Task:
+        """The writer task, started if there is none on this loop: one
+        whose loop has ended may never be done."""
+        writer = self._writer
+        if writer is None or writer.done() or writer.get_loop() is not loop:
+            writer = self._writer = loop.create_task(self._write_all())
+        return writer
+
+    async def _write_all(self) -> None:
+        while (record := self._unfinished()) is not None:
+            try:
+                await asyncio.to_thread(self._write_newest)
+            except Exception as e:
+                # no thread could be started: a failed write too
+                self._log_failure(e)
+                self._finished = record
+
+    def _write_newest(self) -> None:
+        """Writes the newest snapshot, unless that is done already. It
+        picks the snapshot under the file's lock, so a write that had to
+        wait never puts an older one back."""
+        with self._file_lock:
+            record = self._unfinished()
+            if record is None:
+                return
+            try:
+                self._write(record)
+            except Exception as e:
+                self._log_failure(e)
+            finally:
+                self._finished = record
+
+    def _log_failure(self, error: Exception) -> None:
+        """Logs a failed write; called while handling `error`."""
+        print(
+            f"Queue backup write failed in guild {self._log_label}: {error!r}",
+            file=sys.stderr,
+        )
+        if not isinstance(error, OSError):
+            print_exc(file=sys.stderr)
 
     def _write(self, record: dict) -> None:
         """Replaces the file whole, then drops the legacy pickle it
@@ -85,8 +162,9 @@ class QueueBackup:
         _remove(self._legacy_path)
 
     def load(self) -> Optional[RestoredQueue]:
-        """The saved queue, or `None` when there is no backup. Raises
-        only `BackupUnreadable`."""
+        """The saved queue, or `None` when there is no backup: from the
+        newest snapshot while its write has not finished, else from the
+        file. Raises only `BackupUnreadable`."""
         try:
             return self._read()
         # everything: a damaged pickle can raise any error
@@ -94,6 +172,10 @@ class QueueBackup:
             raise BackupUnreadable(str(self.path)) from e
 
     def _read(self) -> Optional[RestoredQueue]:
+        unfinished = self._unfinished()
+        if unfinished is not None:
+            # through JSON, so the answer is the one its file will give
+            return _restored(json.loads(json.dumps(unfinished)))
         try:
             content = self.path.read_text(encoding="utf-8")
         except FileNotFoundError:

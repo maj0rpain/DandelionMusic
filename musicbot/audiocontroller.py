@@ -594,8 +594,8 @@ class AudioController(object):
 
         For many tracks at once use process_local_tracks() rather than
         calling this in a loop - every call saves the queue backup, so
-        that would mean serializing the whole, progressively larger
-        queue once per track, an O(n^2) blocking write."""
+        that would mean copying the whole, progressively larger queue
+        on the event loop once per track, O(n^2) work."""
 
         # A failed load raises SongError, which the caller turns into a
         # Discord reply; it still has to leave a trace here.
@@ -814,9 +814,14 @@ class AudioController(object):
         await self.playback.start_idle_timer(restart)
 
     async def udisconnect(self, reason: str):
+        """Stops playback and leaves voice. Returns (or raises what the
+        disconnect raised) once the stop's queue backup is on disk."""
         self._supersede_sweep()
-        async with self.playback.teardown() as had_session:
-            return await self._udisconnect(reason, had_session)
+        try:
+            async with self.playback.teardown() as had_session:
+                return await self._udisconnect(reason, had_session)
+        finally:
+            await self.backup.flush()
 
     async def _udisconnect(self, reason: str, had_session: bool):
         await self.panel.playback_ended()
