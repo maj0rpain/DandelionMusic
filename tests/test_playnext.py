@@ -29,6 +29,7 @@ from controller_helpers import (
     _run_while_playing,
     _song,
 )
+from discord_fakes import shared_cog
 from helpers import run
 
 
@@ -183,7 +184,7 @@ def test_play_song_helper_keeps_playnext_slot_when_a_reply_interleaves(
     ctx, _ = command_ctx(controller, on_send)
 
     _no_idle_timer(controller, monkeypatch)
-    music = Music(None)
+    music = shared_cog(Music)
 
     async def go():
         await music._play_song(ctx, CheckedTrack("pn"), playnext=True)
@@ -196,7 +197,7 @@ def test_play_song_helper_keeps_playnext_slot_when_a_reply_interleaves(
 def test_play_replies_with_the_load_error():
     ctx, sent = command_ctx(ProcessController(SongError("nope")))
 
-    run(Music(None)._play_song(ctx, CheckedTrack("x")))
+    run(shared_cog(Music)._play_song(ctx, CheckedTrack("x")))
 
     assert sent == ["nope"]
 
@@ -207,7 +208,7 @@ def test_songinfo_replies_queue_empty_when_active_with_an_empty_queue(
     controller.guild.voice_client.playing = True
     ctx, sent = command_ctx(controller)
 
-    run(Music._songinfo.callback(Music(None), ctx))
+    run(Music._songinfo.callback(shared_cog(Music), ctx))
 
     assert sent == [config.QUEUE_EMPTY]
 
@@ -217,6 +218,6 @@ def test_songinfo_replies_with_the_current_songs_info_embed(controller):
     _queue(controller, "current")
     ctx, sent = command_ctx(controller)
 
-    run(Music._songinfo.callback(Music(None), ctx))
+    run(Music._songinfo.callback(shared_cog(Music), ctx))
 
     assert sent == [config.SONGINFO_SONGINFO]

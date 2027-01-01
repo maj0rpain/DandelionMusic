@@ -21,6 +21,7 @@ from config import config
 from musicbot.commands.general import General, _unmatched_word
 from musicbot.settings import SETTINGS
 from musicbot.utils import CheckError
+from discord_fakes import shared_cog
 from setting_fakes import (
     FakeDbSession,
     FakeMessage,
@@ -127,7 +128,7 @@ def build_ctx(text, sett, who):
 
 def invoke(text, who=Invoker(), sett=None):
     """Runs `d!setting <text>`; returns (sent, error, sett)"""
-    cog = General(None)
+    cog = shared_cog(General)
     group = setting_group(cog)
     group.cog = cog
     for sub in group.commands:
@@ -228,7 +229,7 @@ def test_a_plain_member_still_gets_the_settings_embed(text):
 
 
 def test_the_slash_setting_group_has_no_default_permissions():
-    app_group = setting_group(General(None)).app_command
+    app_group = setting_group(shared_cog(General)).app_command
 
     assert app_group.default_permissions is None
 
@@ -266,7 +267,7 @@ def test_bare_and_show_send_exactly_the_settings_embed(text):
 @pytest.mark.parametrize("alias", ["settings", "set"])
 def test_the_aliases_resolve_to_the_setting_group(alias):
     holder = commands.GroupMixin()
-    group = setting_group(General(None))
+    group = setting_group(shared_cog(General))
     holder.add_command(group)
 
     assert holder.get_command(alias) is holder.get_command("setting")
@@ -274,7 +275,7 @@ def test_the_aliases_resolve_to_the_setting_group(alias):
 
 
 def test_the_slash_show_fallback_has_no_parameters():
-    app_group = setting_group(General(None)).app_command
+    app_group = setting_group(shared_cog(General)).app_command
 
     assert app_group.get_command("show").parameters == []
 
