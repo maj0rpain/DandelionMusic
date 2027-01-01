@@ -958,21 +958,6 @@ def _fresh_voice_client(controller):
     controller.guild.voice_client = PlaybackVoiceClient()
 
 
-def test_an_external_disconnect_leaves_the_queue_history_and_backup(
-    controller, monkeypatch, tmp_path
-):
-    _fake_ffmpeg(monkeypatch)
-    _queue(controller, "first", "second")
-    old = controller.guild.voice_client
-
-    _run(controller, lambda: _start_then_disconnect(controller))
-
-    assert _titles(controller) == ["first", "second"]
-    assert _track_names(controller) == ["first"]
-    assert _backup(controller, tmp_path) == ["first", "second"]
-    assert len(old.played) == 1
-
-
 # --- d!history: a song is recorded when it starts ---------------------
 
 
@@ -3534,11 +3519,13 @@ def test_a_play_next_in_the_gap_is_what_the_hop_starts(
     assert _titles(controller) == ["added", "second"]
 
 
+@pytest.mark.parametrize("silent, skipped", [(False, []), (True, ["only"])])
 def test_an_enqueue_in_the_gap_after_the_last_track_plays_next(
-    controller, monkeypatch
+    controller, monkeypatch, silent, skipped
 ):
     _fake_ffmpeg(monkeypatch)
     _queue(controller, "only")
+    controller.guild.voice_client.produces_nothing = silent
 
     async def scenario():
         after = await _start_and_end_first_track(controller)
@@ -3548,6 +3535,7 @@ def test_an_enqueue_in_the_gap_after_the_last_track_plays_next(
 
     _run(controller, scenario)
 
+    assert _skipped(controller) == skipped
     assert _played(controller) == ["only", "added"]
     assert _titles(controller) == ["added"]
 
@@ -3567,25 +3555,6 @@ def test_the_last_track_ending_is_idle_only_after_its_hop(
 
     assert _run(controller, scenario).kind is OutcomeKind.STARTED
     assert _played(controller) == ["only", "later"]
-
-
-def test_an_enqueue_in_the_gap_of_a_silent_track_drops_it_once(
-    controller, monkeypatch
-):
-    _fake_ffmpeg(monkeypatch)
-    _queue(controller, "dead")
-    _silent_voice(controller)
-
-    async def scenario():
-        after = await _start_and_end_first_track(controller)
-        await controller.enqueue(_songs(controller, "added"))
-        await _fire_without_raising(after)
-
-    _run(controller, scenario)
-
-    assert _skipped(controller) == ["dead"]
-    assert _played(controller) == ["dead", "added"]
-    assert _titles(controller) == ["added"]
 
 
 def test_the_gap_reads_neither_idle_nor_active(controller, monkeypatch):
@@ -3646,21 +3615,28 @@ def test_an_enqueue_in_the_gap_under_loop_single_repeats_the_track_once(
     assert _track_names(controller) == ["first", "first"]
 
 
-def test_a_stop_in_the_gap_lets_the_next_request_start_at_once(
-    controller, monkeypatch
+@pytest.mark.parametrize(
+    "command, queued, played",
+    [
+        (_cmd_stop, ["first", "second"], ["first", "added"]),
+        (_cmd_skip, ["only"], ["only", "added"]),
+    ],
+)
+def test_a_command_emptying_the_queue_in_the_gap_lets_a_request_start(
+    controller, monkeypatch, command, queued, played
 ):
     _fake_ffmpeg(monkeypatch)
-    _queue(controller, "first", "second")
+    _queue(controller, *queued)
 
     async def scenario():
         after = await _start_and_end_first_track(controller)
-        controller.stop()
+        await command(controller)
         outcome = await controller.enqueue(_songs(controller, "added"))
         await _fire_without_raising(after)
         return outcome
 
     assert _run(controller, scenario).kind is OutcomeKind.STARTED
-    assert _played(controller) == ["first", "added"]
+    assert _played(controller) == played
     assert _titles(controller) == ["added"]
     assert controller.is_active()
 
@@ -3757,25 +3733,6 @@ def test_a_late_hop_releases_nothing_of_the_track_a_skip_started(
     assert _titles(controller) == ["third", "added"]
 
 
-def test_a_skip_in_the_gap_after_the_last_track_lets_a_request_start(
-    controller, monkeypatch
-):
-    _fake_ffmpeg(monkeypatch)
-    _queue(controller, "only")
-
-    async def scenario():
-        after = await _start_and_end_first_track(controller)
-        controller.skip()
-        outcome = await controller.enqueue(_songs(controller, "added"))
-        await _fire_without_raising(after)
-        return outcome
-
-    assert _run(controller, scenario).kind is OutcomeKind.STARTED
-    assert _played(controller) == ["only", "added"]
-    assert _titles(controller) == ["added"]
-    assert controller.is_active()
-
-
 @pytest.mark.parametrize("silent, skipped", [(False, []), (True, ["only"])])
 def test_a_skip_in_the_gap_after_the_last_track_leaves_it_idle(
     controller, monkeypatch, silent, skipped
@@ -3844,6 +3801,7 @@ def test_a_voice_client_gone_in_the_gap_leaves_the_queue_as_it_is(
 ):
     _fake_ffmpeg(monkeypatch)
     _queue(controller, "first", "second")
+    old = controller.guild.voice_client
 
     async def scenario():
         after = await _start_and_end_first_track(controller)
@@ -3858,6 +3816,7 @@ def test_a_voice_client_gone_in_the_gap_leaves_the_queue_as_it_is(
 
     assert _queue_history_and_backup(controller, tmp_path) == before
     assert _track_names(controller) == ["first"]
+    assert len(old.played) == 1
 
 
 def test_a_volume_change_reaches_the_wrapped_source(controller, monkeypatch):
