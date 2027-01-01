@@ -488,7 +488,9 @@ class Playback:
         already is; False for a start overtaken during the wait, which
         is dropped, or a wait that ran out, which takes the play-failed
         path."""
-        # counted in polls, not by a clock, so the bound is exact
+        # the bound is on the seconds asked for, counted in polls, not on
+        # a clock: that sum is exact even over a stubbed sleep, while
+        # real sleeps overshoot, so the wait can last slightly longer
         polls_left = round(self._connect_timeout / _CONNECT_POLL_INTERVAL)
         while not self._voice_client().is_connected():
             if polls_left == 0:

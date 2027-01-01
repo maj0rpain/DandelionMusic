@@ -99,7 +99,7 @@ def test_a_wait_that_runs_out_ends_the_session_and_keeps_the_backup(
     assert "(playback error)" in out
     (line,) = err.splitlines()
     assert "'guild 1234' (1234)" in line
-    assert "10 seconds" in line
+    assert f"{VC_CONNECT_TIMEOUT} seconds" in line
 
 
 def test_a_request_whose_wait_runs_out_failed_to_start(
