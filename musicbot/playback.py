@@ -101,8 +101,9 @@ class _PlayingTrack:
         self.probe = probe
         self.client = client
         self.ended_by_us = False
-        # from the voice client accepting the track until its end is
-        # handled, here or by a newer start (_release_awaited_end())
+        # from the voice client accepting the track until
+        # Playback._release_awaited_end(), whose callers are every way
+        # its end stops being awaited
         self.end_awaited = False
 
 
@@ -321,8 +322,9 @@ class Playback:
         self._invalidate_start()
 
         # marked whatever the voice client reads: a track that ended on
-        # its own a moment ago still has its hop to come, and after a
-        # stop that hop is no failed track's
+        # its own a moment ago still has its hop to come. After a stop
+        # that hop is no failed track's, and the playback is idle
+        # without waiting for it
         self._mark_ended_by_us()
 
         if not self.is_active():
@@ -476,7 +478,9 @@ class Playback:
 
     def _mark_ended_by_us(self):
         """Playback itself is ending the playing track (a handover or
-        stop()): that end is never a failure."""
+        stop()): that end is never a failure, and it is no longer
+        awaited, so once the voice client has stopped the playback
+        reads idle without waiting for the after= hop."""
         if self._track is not None:
             self._track.ended_by_us = True
         self._release_awaited_end()

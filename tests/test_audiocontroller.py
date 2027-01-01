@@ -353,7 +353,26 @@ def test_load_backup_of_an_empty_backup_has_nothing_to_restore(
     assert controller.load_backup() is ac.RestoreResult.NOTHING_TO_RESTORE
 
 
-def _restore_while_active(controller, monkeypatch, tmp_path, pause):
+def _leave_playing(voice_client):
+    """The restore tests' plain case: the track just keeps playing."""
+
+
+def _pause(voice_client):
+    voice_client.pause()
+
+
+def _end_track(voice_client):
+    """Ends the playing track as the audio itself running out does:
+    the player goes idle, and the track's `after` callback is handed
+    back for the test to fire from whichever thread it likes."""
+    voice_client.playing = False
+    return voice_client.detach_after()
+
+
+def _restore_after(controller, monkeypatch, tmp_path, change_player):
+    """Starts the queue head, saves the backup, puts the voice client
+    in the condition `change_player` makes, then loads the backup.
+    Returns the playlist and backup bytes from before, and the result."""
     _fake_ffmpeg(monkeypatch)
     _queue(controller, "first", "second")
     backup = _backup_path(controller, tmp_path)
@@ -361,8 +380,7 @@ def _restore_while_active(controller, monkeypatch, tmp_path, pause):
     async def scenario():
         await controller.ensure_playing()
         _save_backup(controller)
-        if pause:
-            controller.guild.voice_client.pause()
+        change_player(controller.guild.voice_client)
         before = (controller.playlist, backup.read_bytes())
         result = controller.load_backup()
         await _settle()
@@ -371,13 +389,15 @@ def _restore_while_active(controller, monkeypatch, tmp_path, pause):
     return _run(controller, scenario)
 
 
-@pytest.mark.parametrize("pause", [False, True])
-def test_restore_while_active_is_refused_and_changes_nothing(
-    controller, monkeypatch, tmp_path, pause
+# _end_track holds the after= hop back: the gap between a track's own end
+# and its track-end hop
+@pytest.mark.parametrize("change_player", [_leave_playing, _pause, _end_track])
+def test_restore_unless_idle_is_refused_and_changes_nothing(
+    controller, monkeypatch, tmp_path, change_player
 ):
     ac = sys.modules[type(controller).__module__]
-    (playlist, backup_bytes), result = _restore_while_active(
-        controller, monkeypatch, tmp_path, pause
+    (playlist, backup_bytes), result = _restore_after(
+        controller, monkeypatch, tmp_path, change_player
     )
 
     assert result is ac.RestoreResult.REFUSED_WHILE_ACTIVE
@@ -551,14 +571,6 @@ def _in_thread(fn, *args):
     thread.start()
     thread.join()
     return outcome["thread"], outcome.get("error")
-
-
-def _end_track(voice_client):
-    """Ends the playing track as the audio itself running out does:
-    the player goes idle, and the track's `after` callback is handed
-    back for the test to fire from whichever thread it likes."""
-    voice_client.playing = False
-    return voice_client.detach_after()
 
 
 async def _start_and_end_first_track(controller):
@@ -3555,27 +3567,6 @@ def test_the_last_track_ending_is_idle_only_after_its_hop(
 
     assert _run(controller, scenario).kind is OutcomeKind.STARTED
     assert _played(controller) == ["only", "later"]
-
-
-def test_a_restore_in_the_gap_is_refused_and_changes_nothing(
-    controller, monkeypatch, tmp_path
-):
-    _fake_ffmpeg(monkeypatch)
-    _queue(controller, "first", "second")
-    backup = _backup_path(controller, tmp_path)
-
-    async def scenario():
-        await _start_and_end_first_track(controller)
-        _save_backup(controller)
-        before = (controller.playlist, backup.read_bytes())
-        return before, controller.load_backup()
-
-    ac = sys.modules[type(controller).__module__]
-    (playlist, backup_bytes), result = _run(controller, scenario)
-    assert result is ac.RestoreResult.REFUSED_WHILE_ACTIVE
-    assert controller.playlist is playlist
-    assert _titles(controller) == ["first", "second"]
-    assert backup.read_bytes() == backup_bytes
 
 
 def test_an_enqueue_in_the_gap_of_a_silent_track_drops_it_once(
