@@ -296,10 +296,8 @@ class Playback:
         self._voice_client().stop()
 
     def toggle_pause(self) -> PauseState:
-        """Writes the backup (as pause always has), then pauses a
-        playing client or resumes a paused one. A pause restarts the
-        idle timer."""
-        self.save_backup()
+        """Pauses a playing client or resumes a paused one. A pause
+        restarts the idle timer."""
         client = self._voice_client()
         if client:
             if client.is_playing():

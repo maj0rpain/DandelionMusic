@@ -18,7 +18,7 @@ import pytest
 
 from musicbot import playlists
 from musicbot.library import LocalTrack
-from musicbot.playlist import LoopMode, PauseState
+from musicbot.playlist import LoopMode, PauseState, Playlist
 from musicbot.commands.music import Music
 from controller_helpers import (
     _recording_downloads,
@@ -351,6 +351,47 @@ def test_load_backup_of_an_empty_backup_has_nothing_to_restore(
     assert controller.load_backup() is ac.RestoreResult.NOTHING_TO_RESTORE
 
 
+def test_a_restore_fills_the_playlist_playback_drives(controller, monkeypatch):
+    _fake_ffmpeg(monkeypatch)
+    _queue(controller, "first", "second", "third")
+    playlist = controller.playlist
+
+    async def scenario():
+        await controller.ensure_playing()
+        controller.stop()
+        controller.load_backup()
+        await controller.start_restored()
+        controller.skip()
+
+    _run(controller, scenario)
+
+    assert controller.playlist is playlist
+    assert _played(controller) == ["first", "first", "second"]
+    assert _titles(controller) == ["second", "third"]
+
+
+def test_load_backup_leaves_nothing_of_the_old_playlist(controller):
+    playlist = controller.playlist
+    playlist.playhistory.extend(_songs(controller, "saved played"))
+    playlist.add_name("saved played")
+    playlist.loop = LoopMode.ALL
+    _queue(controller, "saved")
+    _save_backup(controller)
+
+    playlist.playque.clear()
+    _queue(controller, "old")
+    playlist.playhistory.extend(_songs(controller, "old played"))
+    playlist.add_name("old played")
+    playlist.loop = LoopMode.SINGLE
+    controller.load_backup()
+
+    assert controller.playlist is playlist
+    assert _titles(controller) == ["saved"]
+    assert [song.title for song in playlist.playhistory] == ["saved played"]
+    assert list(playlist.trackname_history) == ["saved played"]
+    assert playlist.loop == LoopMode.ALL
+
+
 def _restore_while_active(controller, monkeypatch, tmp_path, pause):
     _fake_ffmpeg(monkeypatch)
     _queue(controller, "first", "second")
@@ -574,47 +615,44 @@ async def _end_first_track_on_audio_thread(controller, error=None):
     await _fire_without_raising(after, error)
 
 
-def _record_threads(controller, monkeypatch):
-    """Wraps the queue writes and the backup file write to record the
-    thread each one runs on."""
+@pytest.fixture
+def threads_seen(monkeypatch):
+    """The (name, thread) of each queue write and backup file write so
+    far. Name it before `controller` in a test's arguments: Playback
+    holds the playlist's bound methods, so they are wrapped before the
+    controller is built."""
     seen = []
 
-    def recording(name, original):
+    def record(owner, name):
+        original = getattr(owner, name)
+
         def wrapper(*args, **kwargs):
             seen.append((name, threading.get_ident()))
             return original(*args, **kwargs)
 
-        return wrapper
+        monkeypatch.setattr(owner, name, wrapper)
 
-    ac = sys.modules[type(controller).__module__]
-    monkeypatch.setattr(ac.pickle, "dump", recording("pickle", ac.pickle.dump))
-    # on the class: the playlist itself is pickled, and a wrapper set
-    # on the instance would be pickled along with it
-    playlist_type = type(controller.playlist)
-    for name in ("next", "add_name"):
-        monkeypatch.setattr(
-            playlist_type,
-            name,
-            recording(name, getattr(playlist_type, name)),
-        )
+    record(pickle, "dump")
+    record(Playlist, "next")
+    record(Playlist, "add_name")
     return seen
 
 
 def test_the_after_callback_only_hands_the_track_end_to_the_loop(
-    controller, monkeypatch, tmp_path
+    threads_seen, controller, monkeypatch, tmp_path
 ):
     _fake_ffmpeg(monkeypatch)
     _queue(controller, "first", "second")
 
     async def scenario():
         after = await _start_and_end_first_track(controller)
-        seen = _record_threads(controller, monkeypatch)
+        threads_seen.clear()
         fake_loop = controller.bot.loop = _RecordingLoop()
 
         _, error = _in_thread(after, None)
 
         assert error is None
-        assert seen == []
+        assert threads_seen == []
         assert _titles(controller) == ["first", "second"]
         assert not _backup_path(controller, tmp_path).exists()
         ((_, _),) = fake_loop.calls
@@ -623,11 +661,10 @@ def test_the_after_callback_only_hands_the_track_end_to_the_loop(
 
 
 def test_a_track_end_writes_the_queue_and_backup_only_on_the_loop(
-    controller, monkeypatch
+    threads_seen, controller, monkeypatch
 ):
     _fake_ffmpeg(monkeypatch)
     _queue(controller, "first", "second")
-    seen = _record_threads(controller, monkeypatch)
 
     async def scenario():
         await _end_first_track_on_audio_thread(controller)
@@ -636,8 +673,12 @@ def test_a_track_end_writes_the_queue_and_backup_only_on_the_loop(
     loop_thread = _run(controller, scenario)
 
     assert _played(controller) == ["first", "second"]
-    assert {name for name, _ in seen} == {"pickle", "next", "add_name"}
-    assert {thread for _, thread in seen} == {loop_thread}
+    assert {name for name, _ in threads_seen} == {
+        "dump",
+        "next",
+        "add_name",
+    }
+    assert {thread for _, thread in threads_seen} == {loop_thread}
 
 
 def _track_end_stderr(controller, capsys, monkeypatch, error):
@@ -720,7 +761,7 @@ def test_skip_off_the_loop_raises(controller):
 
 
 def test_a_track_end_from_a_replaced_track_changes_nothing(
-    controller, monkeypatch, tmp_path
+    threads_seen, controller, monkeypatch, tmp_path
 ):
     _fake_ffmpeg(monkeypatch)
     _queue(controller, "first", "second")
@@ -733,14 +774,13 @@ def test_a_track_end_from_a_replaced_track_changes_nothing(
         stale_after = _end_track(voice_client)
         await controller.ensure_playing()
         await _settle()
-        seen = _record_threads(controller, monkeypatch)
+        threads_seen.clear()
         _in_thread(stale_after, None)
         await _settle()
-        return seen
 
-    seen = _run(controller, scenario)
+    _run(controller, scenario)
 
-    assert seen == []
+    assert threads_seen == []
     assert _titles(controller) == ["first", "second"]
     assert voice_client.stopped == 0
     assert voice_client.is_playing()
@@ -770,7 +810,7 @@ def test_a_track_end_from_a_replaced_track_drops_its_pending_pick(
 
 
 def test_a_stop_skips_the_backup_after_the_hop(
-    controller, monkeypatch, tmp_path
+    threads_seen, controller, monkeypatch, tmp_path
 ):
     _fake_ffmpeg(monkeypatch)
     _queue(controller, "first", "second")
@@ -781,14 +821,14 @@ def test_a_stop_skips_the_backup_after_the_hop(
         controller.stop()
         # stop() snapshots the queue itself; what follows is the hop
         snapshot = _backup_bytes(backup)
-        seen = _record_threads(controller, monkeypatch)
+        threads_seen.clear()
         await _settle()
-        return snapshot, seen
+        return snapshot
 
-    snapshot, seen = _run(controller, scenario)
+    snapshot = _run(controller, scenario)
 
     # the hop ran - it advanced the emptied queue - and wrote no backup
-    assert "next" in [name for name, _ in seen]
+    assert "next" in [name for name, _ in threads_seen]
     after = _backup_bytes(backup)
     assert after == snapshot
     assert controller.guild.voice_client.stopped == 1
@@ -2928,11 +2968,8 @@ def test_a_disconnect_goes_through_when_the_backup_write_fails(
     assert _titles(controller) == []
 
 
-def test_pause_and_resume_work_when_the_backup_write_fails(
-    controller, monkeypatch
-):
+def test_pause_and_resume_write_no_backup(controller, tmp_path):
     _queue(controller, "current")
-    _fail_replace(controller, monkeypatch)
     results = []
 
     async def scenario():
@@ -2951,6 +2988,7 @@ def test_pause_and_resume_work_when_the_backup_write_fails(
         PauseState.RESUMED,
         (False, True),
     ]
+    assert not _backup_path(controller, tmp_path).exists()
 
 
 def test_an_enqueue_works_when_the_backup_write_fails(controller, monkeypatch):
@@ -3041,7 +3079,10 @@ def test_a_non_os_error_write_failure_logs_the_traceback(
     assert "cannot pickle" in err
 
 
-@pytest.mark.parametrize("content", [b"", b"\x80\x04garbage", b"not pickle"])
+@pytest.mark.parametrize(
+    "content",
+    [b"", b"\x80\x04garbage", b"not pickle", pickle.dumps(["no playlist"])],
+)
 def test_restore_of_an_unreadable_backup_changes_nothing(
     controller, tmp_path, capsys, content
 ):

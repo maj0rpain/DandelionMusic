@@ -9,6 +9,7 @@ re-derives that, so these are the tests that pin it down.
 import pytest
 
 from musicbot.playlist import LoopMode, Playlist, PlaylistError
+from musicbot.queue_backup import RestoredQueue
 from helpers import plain_song
 
 
@@ -190,3 +191,39 @@ class TestHasPrev:
         playlist.has_prev()
         assert list(playlist.playque) == queue
         assert list(playlist.playhistory) == history
+
+
+class TestReplaceWith:
+    def test_leaves_exactly_the_restored_contents(self):
+        playlist = filled("old", "old next")
+        playlist.next()
+        playlist.add_name("old")
+        playlist.loop = LoopMode.SINGLE
+
+        playlist.replace_with(
+            RestoredQueue(
+                queue=[plain_song("b"), plain_song("c")],
+                history=[plain_song("a")],
+                names=["a", "b"],
+                loop=LoopMode.ALL,
+            )
+        )
+
+        assert [s.title for s in playlist.playque] == ["b", "c"]
+        assert [s.title for s in playlist.playhistory] == ["a"]
+        assert list(playlist.trackname_history) == ["a", "b"]
+        assert playlist.loop == LoopMode.ALL
+
+    def test_a_later_change_leaves_the_restored_queue_alone(self):
+        restored = RestoredQueue(
+            queue=[plain_song("a"), plain_song("b")],
+            history=[],
+            names=[],
+            loop=LoopMode.OFF,
+        )
+        playlist = Playlist()
+
+        playlist.replace_with(restored)
+        playlist.next()
+
+        assert [s.title for s in restored.queue] == ["a", "b"]

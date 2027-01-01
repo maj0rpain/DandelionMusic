@@ -28,6 +28,7 @@ from musicbot.message_link import CheckedTrack
 from musicbot.panel_snapshot import PanelSnapshot
 from musicbot.playback import Playback, PlaybackState
 from musicbot.playlist import Playlist, LoopMode, LoopState
+from musicbot.queue_backup import RestoredQueue
 from musicbot.utils import asset
 from pathlib import Path
 import pickle
@@ -158,6 +159,8 @@ class AudioController(object):
         `playback_ended()`."""
         self.bot = bot
         self.panel = panel
+        # assigned once, as Playback holds its bound methods: a restore
+        # fills this playlist in place
         self.playlist = Playlist()
         self.pickle_file = Path("backup") / f"playlist_{guild.id}.pickle"
         self.pickle_file.parent.mkdir(parents=True, exist_ok=True)
@@ -173,13 +176,13 @@ class AudioController(object):
             voice_client=lambda: self.guild.voice_client,
             preload=self._preload,
             make_source=self._make_source,
-            next_track=lambda forced: self.playlist.next(forced),
-            drop_failed=lambda: self.playlist.drop_head(),
+            next_track=self.playlist.next,
+            drop_failed=self.playlist.drop_head,
             clear_queue=self._clear_queue,
             schedule_preload=self._schedule_preload,
             announce=self.panel.announce,
             report_skipped=self.panel.report_skipped,
-            record_history=lambda name: self.playlist.add_name(name),
+            record_history=self.playlist.add_name,
             write_backup=self._write_backup,
             queue_is_empty=lambda: not self.playlist,
             spawn=self.add_task,
@@ -318,9 +321,20 @@ class AudioController(object):
         )
 
     def load_pickle_playlist(self):
-        if self.pickle_file.exists():
-            with open(self.pickle_file, "rb") as f:
-                self.playlist = pickle.load(f)
+        """Replaces the playlist's contents with the queue backup's,
+        when there is one. Raises, changing nothing, when the backup
+        cannot be read or holds no playlist."""
+        if not self.pickle_file.exists():
+            return
+        with open(self.pickle_file, "rb") as f:
+            saved = pickle.load(f)
+        restored = RestoredQueue(
+            queue=tuple(saved.playque),
+            history=tuple(saved.playhistory),
+            names=tuple(saved.trackname_history),
+            loop=saved.loop,
+        )
+        self.playlist.replace_with(restored)
 
     def volume_up(self):
         self.set_volume(min(self.volume + 10, 100))
