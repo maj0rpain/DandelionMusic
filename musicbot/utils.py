@@ -30,6 +30,10 @@ from musicbot.linkutils import SiteTypes, bare_url
 # avoiding circular import
 if TYPE_CHECKING:
     from musicbot.bot import Context, MusicBot
+
+    # musicbot.settings is not circular, but type-only: the loader's
+    # worker processes import this module, and a runtime import would load
+    # SQLAlchemy and Alembic in each of them
     from musicbot.settings import GuildSettings
     from musicbot.audiocontroller import AudioController
 
