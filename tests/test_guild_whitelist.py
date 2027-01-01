@@ -436,7 +436,7 @@ class TestShow:
 
 def guilds_too_many_for_one_message():
     """60 guilds with ids and names as long as Discord's get."""
-    return [LeavingGuild(10**17 + i, f"{i:0100}") for i in range(60)]
+    return [LeavingGuild(10**18 + i, f"{i:0100}") for i in range(60)]
 
 
 class TestAddCommand:
