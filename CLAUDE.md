@@ -33,6 +33,7 @@ Setup: copy `.env.sample` to `.env`; `BOT_TOKEN` is required.
 - `musicbot/truncation.py` - `Truncation` (a cut-short Spotify playlist's reported total and its `TruncationReason`) with the one cut-short rule (`Truncation.of`) and the user notice; imports only `config`, `enum` and `dataclasses`.
 - `musicbot/outcome.py` - `EnqueueOutcome` (what adding a request's songs did) and `render`, the one function that turns it into a `Reply` or nothing; imports neither the controller nor voice machinery.
 - `musicbot/loader.py` - yt-dlp extraction in two worker processes, the load lane and the preload lane; calling it before `init()` raises `LoaderNotRunning`.
+- `musicbot/worker_context.py` - the extraction worker's event loop and the admitted link of the load it is running (`start`, `run`, `close`, `admitting`, `admitted_link`); the loader and both yt-dlp extractor plugins run every worker coroutine through its `run`, and a time limit is that call's `timeout`; the loop is never handed out; imports only the standard library.
 - `musicbot/message_link.py` - the message-link gate (`check_message_link`, `gate_or_refuse` - the shared gate-and-reply step, `is_message_link`, `MESSAGE_LINK_PATTERN`): refuses a Discord message link the requesting member cannot read and makes the checked track for a track it lets through; `is_message_link` is the one "is this a message link" rule; imports nothing from `musicbot.loader` or `musicbot.linkutils` at module level.
 - `musicbot/keyed_locks.py` - `KeyedLocks`: one `asyncio.Lock` per key with weak values (an entry goes once nothing references its lock), used by guild setting writes and saved-playlist changes; imports only the standard library.
 - `musicbot/linkutils.py` - URL classification, `bare_url` (a url's `url_regex` bare form), short-link hosts (`SHORT_LINK_HOSTS`), the hop-checked redirect follower (`_follow`), which carries short and custom links (`resolve_redirects`) and every page fetch (`get_soup`: Spotify scrapes, the Suno extractor) and Spotify resolution.
@@ -61,6 +62,7 @@ Setup: copy `.env.sample` to `.env`; `BOT_TOKEN` is required.
 - `musicbot/library_display.py` imports nothing from the project (`tests/test_library_display.py` asserts it) - don't add imports.
 - `musicbot/linkutils.py` imports nothing from `musicbot.loader` (`tests/test_linkutils.py` asserts it) - don't add that import.
 - `musicbot/message_link.py` imports nothing from `musicbot.loader` or `musicbot.linkutils` at module level (`tests/test_message_link.py` asserts it) - don't add those imports.
+- `musicbot/worker_context.py` imports nothing from the project (`tests/test_worker_context.py` asserts it) - don't add imports.
 
 ## Agent skills
 

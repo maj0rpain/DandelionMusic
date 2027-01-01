@@ -15,7 +15,7 @@ from yt_dlp import YoutubeDL
 from yt_dlp.utils import DownloadError
 
 from config import config
-from musicbot import library
+from musicbot import library, worker_context
 from musicbot.message_link import CheckedTrack, is_message_link
 from musicbot.audiotags import nice_title, read_tags
 from musicbot.song import LoadResult, Song
@@ -59,18 +59,11 @@ class Lane(StrEnum):
 # below is None, or empty, until init() (in the bot's process) or
 # _init_worker() (in the spawned extraction worker) sets it up.
 _pools: Dict[Lane, ProcessPoolExecutor] = {}
-# the worker's own event loop and downloader - read by extraction here
-# and by the Discord-attachment and Suno yt-dlp plugins
-# (`from musicbot.loader import _loop`)
-_loop: Optional[asyncio.AbstractEventLoop] = None
+# the worker's own downloader; its event loop and admitted link live in
+# musicbot.worker_context
 _downloader: Optional[YoutubeDL] = None
-# empty at import, filled at run time: _preloading by preload() in the
-# bot's process, _site_locks by extract_info() in the worker
+# empty at import, filled at run time by preload() in the bot's process
 _preloading = {}
-_site_locks = {}
-# the one message link this worker may fetch, held only for the duration
-# of one _load_song; admits_link() reads it
-_admitted_link: Optional[str] = None
 
 
 def admits_link(url: str) -> bool:
@@ -79,7 +72,7 @@ def admits_link(url: str) -> bool:
     is not a message link. Read by the load body's early check and by
     the Discord-attachments extractor."""
     url = normalize_track(url)
-    return not is_message_link(url) or url == _admitted_link
+    return not is_message_link(url) or url == worker_context.admitted_link()
 
 
 def _new_downloader() -> YoutubeDL:
@@ -109,16 +102,19 @@ def _new_downloader() -> YoutubeDL:
 
 def _init_worker():
     """Runs once inside the spawned worker, before any extraction."""
-    global _loop, _downloader
+    global _downloader
     wrap_stdio()
-    _loop = asyncio.new_event_loop()
-    _loop.run_until_complete(init_session())
+    worker_context.start()
+    worker_context.run(init_session())
     _downloader = _new_downloader()
     atexit.register(_teardown_worker)
 
 
 def _teardown_worker():
-    _loop.run_until_complete(stop_session())
+    try:
+        worker_context.run(stop_session())
+    finally:
+        worker_context.close()
 
 
 def _noop():
@@ -347,16 +343,12 @@ def _load_song(track: Union[str, CheckedTrack]) -> LoadResult:
     """Loads `track`, the one place a checked track is unpacked. A
     message link is fetched only when it is the checked track's admitted
     link, which is held for this load alone; a plain string holds none."""
-    global _admitted_link
+    link = None
     if isinstance(track, CheckedTrack):
-        _admitted_link = track.admitted_link
+        link = track.admitted_link
         track = track.track
-    else:
-        _admitted_link = None
-    try:
+    with worker_context.admitting(link):
         return _load_song_body(track)
-    finally:
-        _admitted_link = None
 
 
 def _load_song_body(track: str) -> LoadResult:
@@ -375,7 +367,7 @@ def _load_song_body(track: str) -> LoadResult:
         # the short link is followed here once; its result is followed
         # again in the custom-link branch only when normalizing changed it
         with _songinfo_errors():
-            followed = _loop.run_until_complete(resolve_redirects(track))
+            followed = worker_context.run(resolve_redirects(track))
         track = normalize_track(followed)
         host = identify_url(track)
         # the message-link gate ran on the short link as typed; a
@@ -392,7 +384,7 @@ def _load_song_body(track: str) -> LoadResult:
 
     elif host == SiteTypes.SPOTIFY:
         with _songinfo_errors():
-            data = _loop.run_until_complete(fetch_spotify(track))
+            data = worker_context.run(fetch_spotify(track))
         if isinstance(data, SpotifyTrack):
             data = _search_spotify_track(data)
         elif isinstance(data, SpotifyTracks):
@@ -406,7 +398,7 @@ def _load_song_body(track: str) -> LoadResult:
         # when normalizing changed nothing
         if track != followed:
             with _songinfo_errors():
-                stream = _loop.run_until_complete(resolve_redirects(track))
+                stream = worker_context.run(resolve_redirects(track))
         data = {
             "url": stream,
             "webpage_url": track,

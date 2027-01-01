@@ -141,7 +141,7 @@ headers = {}
 # constructed and refuses to be driven from any other one, raising
 # "Timeout context manager should be used inside a task". This module
 # runs under three loops - the bot's own, in the bot's process, and
-# loader.py's private _loop, which drives the Spotify page lookups in
+# the worker context's loop, which drives the Spotify page lookups in
 # each extraction lane's worker - so a session must belong to the loop
 # that uses it.
 # Keep one session per loop instead of a single global one.
