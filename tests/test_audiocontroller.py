@@ -8,7 +8,7 @@ directory set to tmp_path so the controller's backup/ lands there.
 
 import asyncio
 import inspect
-import pickle
+import os
 import subprocess
 import sys
 import threading
@@ -84,20 +84,17 @@ def _played(controller):
     ]
 
 
-def test_controller_pickles_its_playlist_into_the_temp_backup_dir(
+def test_controller_saves_its_queue_into_the_temp_backup_dir(
     controller, tmp_path
 ):
     _queue(controller, "first track", "second track")
 
     _save_backup(controller)
 
-    backup = tmp_path / "backup" / f"playlist_{controller.guild.id}.pickle"
-    with open(backup, "rb") as f:
-        restored = pickle.load(f)
-    assert [song.title for song in restored.playque] == [
-        "first track",
-        "second track",
-    ]
+    assert _backup_path(controller, tmp_path) == (
+        tmp_path / "backup" / f"playlist_{controller.guild.id}.json"
+    )
+    assert _backup(controller, tmp_path) == ["first track", "second track"]
 
 
 def test_controller_starts_at_the_guild_default_volume(controller):
@@ -136,7 +133,7 @@ def test_seam_leaves_no_stub_and_no_backup_behind(tmp_path, monkeypatch):
         getattr(controller_module, "loader", None), StubLoader
     )
     assert not (caller / "backup").exists()
-    assert (work / built.pickle_file).exists()
+    assert _backup_path(built, work).exists()
 
 
 def test_ensure_playing_starts_the_head_of_the_queue_when_idle(
@@ -632,7 +629,7 @@ def threads_seen(monkeypatch):
 
         monkeypatch.setattr(owner, name, wrapper)
 
-    record(pickle, "dump")
+    record(os, "replace")
     record(Playlist, "next")
     record(Playlist, "add_name")
     return seen
@@ -674,7 +671,7 @@ def test_a_track_end_writes_the_queue_and_backup_only_on_the_loop(
 
     assert _played(controller) == ["first", "second"]
     assert {name for name, _ in threads_seen} == {
-        "dump",
+        "replace",
         "next",
         "add_name",
     }
@@ -814,7 +811,7 @@ def test_a_stop_skips_the_backup_after_the_hop(
 ):
     _fake_ffmpeg(monkeypatch)
     _queue(controller, "first", "second")
-    backup = tmp_path / "backup" / "playlist_1234.pickle"
+    backup = _backup_path(controller, tmp_path)
 
     async def scenario():
         await controller.ensure_playing()
@@ -2901,19 +2898,13 @@ def _tmp_files(tmp_path):
     return sorted(p.name for p in (tmp_path / "backup").glob("*.tmp"))
 
 
-def _fail_write(controller, monkeypatch, target, name, error):
-    ac = sys.modules[type(controller).__module__]
+def _fail_write(monkeypatch, error=None):
+    """Makes every backup write fail, by default as on a full disk."""
 
     def failing(*args, **kwargs):
-        raise error
+        raise error or OSError("disk full")
 
-    monkeypatch.setattr(getattr(ac, target), name, failing)
-
-
-def _fail_replace(controller, monkeypatch, error=None):
-    _fail_write(
-        controller, monkeypatch, "os", "replace", error or OSError("disk full")
-    )
+    monkeypatch.setattr(os, "replace", failing)
 
 
 def test_a_track_end_starts_the_next_song_when_the_backup_write_fails(
@@ -2921,7 +2912,7 @@ def test_a_track_end_starts_the_next_song_when_the_backup_write_fails(
 ):
     _fake_ffmpeg(monkeypatch)
     _queue(controller, "first", "second", "third")
-    _fail_replace(controller, monkeypatch)
+    _fail_write(monkeypatch)
 
     _run(controller, lambda: _end_first_track_on_audio_thread(controller))
 
@@ -2935,7 +2926,7 @@ def test_stop_empties_the_queue_when_the_backup_write_fails(
 ):
     _fake_ffmpeg(monkeypatch)
     _queue(controller, "first", "second")
-    _fail_replace(controller, monkeypatch)
+    _fail_write(monkeypatch)
 
     async def scenario():
         await controller.ensure_playing()
@@ -2952,7 +2943,7 @@ def test_a_disconnect_goes_through_when_the_backup_write_fails(
 ):
     _fake_ffmpeg(monkeypatch)
     _queue(controller, "first", "second")
-    _fail_replace(controller, monkeypatch)
+    _fail_write(monkeypatch)
 
     reported = []
 
@@ -2995,7 +2986,7 @@ def test_an_enqueue_works_when_the_backup_write_fails(controller, monkeypatch):
     _fake_ffmpeg(monkeypatch)
     _queue(controller, "current")
     songs = _songs(controller, "a")
-    _fail_replace(controller, monkeypatch)
+    _fail_write(monkeypatch)
 
     async def scenario():
         await controller.enqueue(songs)
@@ -3010,7 +3001,7 @@ def test_back_starts_the_previous_song_when_the_backup_write_fails(
 ):
     _fake_ffmpeg(monkeypatch)
     _queue(controller, "first", "second")
-    _fail_replace(controller, monkeypatch)
+    _fail_write(monkeypatch)
     results = []
 
     async def scenario(c):
@@ -3025,25 +3016,17 @@ def test_back_starts_the_previous_song_when_the_backup_write_fails(
     assert not controller.is_idle()
 
 
-def _fail_pickle(controller, monkeypatch, error=None):
-    _fail_write(
-        controller,
-        monkeypatch,
-        "pickle",
-        "dump",
-        error or RuntimeError("cannot pickle"),
-    )
-
-
-@pytest.mark.parametrize("fail", [_fail_replace, _fail_pickle])
+@pytest.mark.parametrize(
+    "error", [OSError("disk full"), RuntimeError("a bug")]
+)
 def test_a_failed_write_keeps_the_previous_backup_and_leaves_no_temp_file(
-    controller, monkeypatch, tmp_path, fail
+    controller, monkeypatch, tmp_path, error
 ):
     _queue(controller, "good")
     _save_backup(controller)
     before = _backup_path(controller, tmp_path).read_bytes()
     _queue(controller, "newer")
-    fail(controller, monkeypatch)
+    _fail_write(monkeypatch, error)
 
     _save_backup(controller)
 
@@ -3055,7 +3038,7 @@ def test_an_os_error_write_failure_logs_the_guild_and_no_traceback(
     controller, monkeypatch, capsys
 ):
     _queue(controller, "first")
-    _fail_replace(controller, monkeypatch)
+    _fail_write(monkeypatch)
 
     _save_backup(controller)
 
@@ -3070,18 +3053,18 @@ def test_a_non_os_error_write_failure_logs_the_traceback(
     controller, monkeypatch, capsys
 ):
     _queue(controller, "first")
-    _fail_pickle(controller, monkeypatch)
+    _fail_write(monkeypatch, RuntimeError("a bug"))
 
     _save_backup(controller)
 
     err = capsys.readouterr().err
     assert_logged_with_traceback(err, f"({controller.guild.id})")
-    assert "cannot pickle" in err
+    assert "a bug" in err
 
 
 @pytest.mark.parametrize(
     "content",
-    [b"", b"\x80\x04garbage", b"not pickle", pickle.dumps(["no playlist"])],
+    [b"", b"\xffgarbage", b"not json", b'["no record"]'],
 )
 def test_restore_of_an_unreadable_backup_changes_nothing(
     controller, tmp_path, capsys, content
@@ -3098,6 +3081,7 @@ def test_restore_of_an_unreadable_backup_changes_nothing(
     assert controller.guild.voice_client.played == []
     assert _backup_path(controller, tmp_path).read_bytes() == content
     err = capsys.readouterr().err
+    assert "Queue backup unreadable in guild" in err
     assert f"({controller.guild.id})" in err
     assert "Error(" in err
 

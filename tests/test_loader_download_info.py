@@ -100,11 +100,6 @@ def test_keys_the_extraction_lacks_are_left_out(downloader):
     assert None not in info.values()
 
 
-def test_a_song_unpickled_without_it_reads_none():
-    restored = pickle.loads(pickle.dumps(Song(SiteTypes.YT_DLP, PAGE)))
-    assert restored.download_info is None
-
-
 def test_preload_re_extracts_a_current_looking_song_without_it(
     downloader, monkeypatch
 ):

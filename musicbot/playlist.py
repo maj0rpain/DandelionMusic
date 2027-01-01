@@ -10,7 +10,7 @@ from musicbot.song import Song
 from musicbot.utils import songs_embed
 
 if TYPE_CHECKING:
-    # type-only: queue_backup imports LoopMode from here
+    # type-only: queue_backup imports LoopMode and Playlist from here
     from musicbot.queue_backup import RestoredQueue
 
 LoopMode = StrEnum("LoopMode", config.get_dict("LoopMode"))

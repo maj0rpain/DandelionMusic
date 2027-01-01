@@ -272,6 +272,16 @@ def test_a_custom_link_that_is_its_own_stream_is_current_far_from_expiry(
     assert run(loader.preload(_custom(url, link=url))) is Preload.CURRENT
 
 
+def test_a_custom_song_with_no_stream_and_no_stamp_is_reloaded(monkeypatch):
+    """As the queue backup restores one from a legacy file."""
+    calls = _fresh_load(monkeypatch)
+    _clock(monkeypatch)
+    song = _custom()
+    assert run(loader.preload(song)) is Preload.EXTRACTED
+    assert calls == [URL]
+    assert song.url == "https://s.invalid/new"
+
+
 def test_the_controller_seams_stub_preload_matches_the_real_one():
     from controller_seam import StubLoader
 

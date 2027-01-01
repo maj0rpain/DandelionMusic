@@ -6,7 +6,7 @@ Built for tests that go through the `controller` fixture
 
 import asyncio
 import inspect
-import pickle
+import json
 import sys
 import types
 
@@ -144,16 +144,17 @@ def _fake_ffmpeg(monkeypatch):
 
 
 def _backup_path(controller, tmp_path):
-    return tmp_path / controller.pickle_file
+    return tmp_path / controller.backup.path
 
 
 def _backup(controller, tmp_path):
-    with open(_backup_path(controller, tmp_path), "rb") as f:
-        return [song.title for song in pickle.load(f).playque]
+    """The titles of the queued songs the queue backup's file holds."""
+    record = json.loads(_backup_path(controller, tmp_path).read_text("utf-8"))
+    return [song["title"] for song in record["queue"]]
 
 
 def _save_backup(controller):
-    """Writes the playlist backup and nothing else; it skips the write
+    """Writes the queue backup and nothing else; it skips the write
     only when the queue is empty and nothing is playing."""
     controller.playback.save_backup()
 

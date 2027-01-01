@@ -14,7 +14,10 @@
 
 **Enqueue outcome**: what adding a request's songs to the queue did: started playing it, placed it at a numbered queue position, failed to start it, added a batch of songs as one request (a playlist, possibly truncated, a saved playlist, or a library pick with files skipped), or refused it, because the bot was disconnecting or because it had left voice before the songs arrived. A refused request places nothing and starts nothing. Every reply to a play request is drawn from it.
 
-**Playback** - one guild's start/advance/stop state machine over its voice connection: which track is starting or playing, which comes next, and when the playlist backup is written. Distinct from a guild session (the guild's settings, controller and player panel, `GuildSessions`). Its states are idle, starting (a track is claimed but its preload has not finished), active (playing or paused) and disconnecting (teardown of the voice session under way; it takes precedence over the other three, and nothing is placed or started while it holds).
+**Playback** - one guild's start/advance/stop state machine over its voice connection: which track is starting or playing, which comes next, and when the queue backup is written. Distinct from a guild session (the guild's settings, controller and player panel, `GuildSessions`). Its states are idle, starting (a track is claimed but its preload has not finished), active (playing or paused) and disconnecting (teardown of the voice session under way; it takes precedence over the other three, and nothing is placed or started while it holds).
+
+**Queue backup**: A guild's queue as last saved to disk: its queued tracks, its play history, the names of the tracks it played and its loop mode. It is saved as the queue changes, and saved empty when the queue plays to its end; but, a dropped failed track aside, an empty queue is never saved while the bot is idle, so the last real queue survives a stop or a disconnect, and `d!restore` brings it back.
+_Avoid_: playlist backup
 
 **Player panel**: A guild's playback-facing side in Discord: the channel the bot posts playback news to (now playing, skipped tracks), and the one message whose buttons follow the playback state. _Avoid_: view, now-playing message.
 
