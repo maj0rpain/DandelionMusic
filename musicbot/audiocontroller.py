@@ -602,14 +602,33 @@ class AudioController(object):
 
     async def start_restored(self) -> RestoreResult:
         """Starts the head of the queue load_backup() brought back.
-        With an empty queue it starts nothing and reports
-        NOTHING_TO_RESTORE. Refuses, starting nothing, while
-        disconnecting: teardown may have begun since load_backup()."""
+
+        The caller joins voice between the two, so this checks again:
+        it refuses, starting and changing nothing, while disconnecting
+        or while the playback is not idle (a track playing or paused,
+        or a start pending), and reports NOTHING_TO_RESTORE for an
+        empty queue.
+
+        RESTORED means the head was handed to the voice client, or
+        that the queue was taken on without it: the head was a failed
+        track with others behind it, or a newer start took over.
+        Otherwise it reports REFUSED_WHILE_DISCONNECTING when the bot
+        is leaving or out of voice, else NOTHING_TO_RESTORE when the
+        queue is empty."""
         if self.is_disconnecting():
+            return RestoreResult.REFUSED_WHILE_DISCONNECTING
+        if not self.is_idle():
+            return RestoreResult.REFUSED_WHILE_ACTIVE
+        if not self.playlist:
+            return RestoreResult.NOTHING_TO_RESTORE
+        # nothing is awaited between is_idle() and here: play_song()
+        # claims the start before its first await
+        if await self.play_song(self.playlist[0]):
+            return RestoreResult.RESTORED
+        if self._refusal() is not None:
             return RestoreResult.REFUSED_WHILE_DISCONNECTING
         if not self.playlist:
             return RestoreResult.NOTHING_TO_RESTORE
-        await self.play_song(self.playlist[0])
         return RestoreResult.RESTORED
 
     async def process_song(
