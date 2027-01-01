@@ -63,10 +63,10 @@ class TestGetAudiocontroller:
         assert get_audiocontroller(make_ctx(bot, guild)) == "controller"
 
     def test_unregistered_guild_raises_check_error(self):
-        """on_ready registers guilds in a loop that awaits a network
-        call apiece, and application commands are not gated behind it
-        - so this used to be a bare KeyError with nothing sent back to
-        the user."""
+        """on_ready loads the settings and the whitelist before it
+        registers any guild, and application commands are not gated
+        behind it - so this used to be a bare KeyError with nothing sent
+        back to the user."""
         bot = make_bot({Guild(): "controller"})
         with pytest.raises(CheckError) as exc:
             get_audiocontroller(make_ctx(bot, Guild()))

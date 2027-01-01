@@ -12,10 +12,11 @@ from types import SimpleNamespace
 import discord
 import pytest
 
+from config import config
 from musicbot.sessions import GuildSessions
 from controller_helpers import sleep_forever
 from discord_fakes import FakePanel
-from helpers import run
+from helpers import Hold, run
 
 
 async def _failing_dispose(*args, **kwargs):
@@ -37,7 +38,7 @@ class FakeGuild:
 class FakeSettings:
     def __init__(self, guild):
         self.guild = guild
-        # a vc_timeout means no autojoin when the controller is built
+        # a vc_timeout means no auto-join
         self.vc_timeout = True
         self.start_voice_channel = None
         self.command_channel = None
@@ -52,9 +53,18 @@ class FakeController:
         self.guild = guild
         self.panel = panel
         self.disposed = False
+        # the channels register_voice_channel() was called with, and an
+        # async callable it then awaits, which may wait or raise
+        self.joins = []
+        self.on_join = None
 
     async def dispose(self, reason="left guild"):
         self.disposed = True
+
+    async def register_voice_channel(self, channel):
+        self.joins.append(channel)
+        if self.on_join is not None:
+            await self.on_join()
 
 
 class Factory:
@@ -663,3 +673,307 @@ def test_a_guild_discarded_during_its_load_is_not_registered():
     run(scenario())
 
     assert sessions.settings(guild) is None
+
+
+FIRST_CHANNEL = SimpleNamespace(id=10)
+SECOND_CHANNEL = SimpleNamespace(id=20)
+
+
+class TwoChannelGuild(FakeGuild):
+    """A guild the bot can auto-join: it has two voice channels."""
+
+    def __init__(self, guild_id=1):
+        super().__init__(guild_id)
+        self.voice_channels = [FIRST_CHANNEL, SECOND_CHANNEL]
+
+    def get_channel(self, channel_id):
+        for channel in self.voice_channels:
+            if channel.id == channel_id:
+                return channel
+        return None
+
+
+async def load_auto_join_settings(guilds):
+    """Settings with the voice timeout off, so an auto-join is allowed."""
+    loaded = await load_settings(guilds)
+    for settings in loaded.values():
+        settings.vc_timeout = False
+    return loaded
+
+
+@pytest.fixture
+def joining_sessions(factory, monkeypatch):
+    """A registry whose guilds are allowed an auto-join."""
+    monkeypatch.setattr(config, "GLOBAL_DISABLE_AUTOJOIN_VC", False)
+    return GuildSessions(
+        lambda guild: FakePanel(), factory, load_auto_join_settings
+    )
+
+
+def test_a_registration_returns_its_controller_without_joining(
+    joining_sessions, factory
+):
+    controller = run(joining_sessions.get_or_create(TwoChannelGuild()))
+
+    assert factory.built == [controller]
+    assert controller.joins == []
+
+
+@pytest.mark.parametrize(
+    "start_channel, joined",
+    [(None, FIRST_CHANNEL), ("20", SECOND_CHANNEL), ("99", FIRST_CHANNEL)],
+    ids=["not set", "set", "no longer exists"],
+)
+def test_the_owed_auto_join_goes_into_the_start_channel_once(
+    joining_sessions, start_channel, joined
+):
+    guild = TwoChannelGuild()
+
+    async def scenario():
+        controller = await joining_sessions.get_or_create(guild)
+        settings = joining_sessions.settings(guild)
+        settings.start_voice_channel = start_channel
+        await joining_sessions.auto_join(guild)
+        await joining_sessions.auto_join(guild)
+        return controller
+
+    assert run(scenario()).joins == [joined]
+
+
+def test_a_registration_that_finds_a_controller_owes_no_auto_join(
+    joining_sessions,
+):
+    guild = TwoChannelGuild()
+
+    async def scenario():
+        controller = await joining_sessions.get_or_create(guild)
+        await joining_sessions.auto_join(guild)
+        await joining_sessions.get_or_create(guild)
+        await joining_sessions.auto_join(guild)
+        return controller
+
+    assert run(scenario()).joins == [FIRST_CHANNEL]
+
+
+def test_an_auto_join_in_flight_is_not_made_again(joining_sessions):
+    guild = TwoChannelGuild()
+
+    async def scenario():
+        controller = await joining_sessions.get_or_create(guild)
+        controller.on_join = hold = Hold()
+        joining = asyncio.ensure_future(joining_sessions.auto_join(guild))
+        await hold.entered.wait()
+        await joining_sessions.auto_join(guild)
+        hold.release.set()
+        await joining
+        return controller
+
+    assert run(scenario()).joins == [FIRST_CHANNEL]
+
+
+def test_no_auto_join_with_the_voice_timeout_on(sessions):
+    guild = TwoChannelGuild()
+
+    async def scenario():
+        controller = await sessions.get_or_create(guild)
+        await sessions.auto_join(guild)
+        return controller
+
+    assert run(scenario()).joins == []
+
+
+def test_no_auto_join_when_disabled_for_the_whole_bot(
+    joining_sessions, monkeypatch
+):
+    monkeypatch.setattr(config, "GLOBAL_DISABLE_AUTOJOIN_VC", True)
+    guild = TwoChannelGuild()
+
+    async def scenario():
+        controller = await joining_sessions.get_or_create(guild)
+        await joining_sessions.auto_join(guild)
+        return controller
+
+    assert run(scenario()).joins == []
+
+
+def test_no_auto_join_for_a_guild_never_registered(joining_sessions, factory):
+    guild = TwoChannelGuild()
+
+    run(joining_sessions.auto_join(guild))
+
+    assert factory.built == []
+    assert joining_sessions.controller(guild) is None
+
+
+def test_no_auto_join_for_a_guild_already_in_voice(joining_sessions):
+    """It never moves a bot in voice, and is used up all the same: the
+    voice client going away brings no later join."""
+    guild = TwoChannelGuild()
+
+    async def scenario():
+        controller = await joining_sessions.get_or_create(guild)
+        guild.voice_client = object()
+        await joining_sessions.auto_join(guild)
+        guild.voice_client = None
+        await joining_sessions.auto_join(guild)
+        return controller
+
+    assert run(scenario()).joins == []
+
+
+def test_no_auto_join_for_a_discarded_guild(joining_sessions):
+    guild = TwoChannelGuild()
+
+    async def scenario():
+        controller = await joining_sessions.get_or_create(guild)
+        await joining_sessions.discard(guild)
+        await joining_sessions.auto_join(guild)
+        return controller
+
+    assert run(scenario()).joins == []
+
+
+def test_no_auto_join_while_a_discard_disposes_of_the_controller(
+    joining_sessions,
+):
+    guild = TwoChannelGuild()
+
+    async def scenario():
+        controller = await joining_sessions.get_or_create(guild)
+        controller.dispose = hold = Hold()
+        discarding = asyncio.ensure_future(joining_sessions.discard(guild))
+        await hold.entered.wait()
+        await joining_sessions.auto_join(guild)
+        hold.release.set()
+        await discarding
+        return controller
+
+    assert run(scenario()).joins == []
+
+
+def test_a_discard_whose_dispose_raises_drops_the_owed_auto_join(
+    joining_sessions,
+):
+    guild = TwoChannelGuild()
+
+    async def scenario():
+        old = await joining_sessions.get_or_create(guild)
+        old.dispose = _failing_dispose
+        with pytest.raises(RuntimeError, match="dispose failed"):
+            await joining_sessions.discard(guild)
+        new = await joining_sessions.reset(guild)
+        await joining_sessions.auto_join(guild)
+        return old, new
+
+    old, new = run(scenario())
+
+    assert old.joins == []
+    assert new.joins == []
+
+
+def test_an_auto_join_during_a_reset_is_used_up_without_a_join(
+    joining_sessions,
+):
+    guild = TwoChannelGuild()
+
+    async def scenario():
+        old = await joining_sessions.get_or_create(guild)
+        old.dispose = hold = Hold()
+        resetting = asyncio.ensure_future(joining_sessions.reset(guild))
+        await hold.entered.wait()
+        await joining_sessions.auto_join(guild)
+        hold.release.set()
+        new = await resetting
+        await joining_sessions.auto_join(guild)
+        return old, new
+
+    old, new = run(scenario())
+
+    assert old.joins == []
+    assert new.joins == []
+
+
+def test_a_failed_auto_join_is_printed_and_not_retried(
+    joining_sessions, capsys
+):
+    guild = TwoChannelGuild()
+
+    async def refuse():
+        raise RuntimeError("no route to voice")
+
+    async def scenario():
+        controller = await joining_sessions.get_or_create(guild)
+        controller.on_join = refuse
+        await joining_sessions.auto_join(guild)
+        await joining_sessions.auto_join(guild)
+        return controller
+
+    assert run(scenario()).joins == [FIRST_CHANNEL]
+    assert (
+        "Couldn't autojoin VC at guild 1: no route to voice"
+        in capsys.readouterr().err
+    )
+
+
+def test_an_auto_join_without_a_voice_channel_is_printed(
+    joining_sessions, capsys
+):
+    guild = FakeGuild(1)
+
+    async def scenario():
+        controller = await joining_sessions.get_or_create(guild)
+        await joining_sessions.auto_join(guild)
+        return controller
+
+    assert run(scenario()).joins == []
+    assert "Couldn't autojoin VC at guild 1:" in capsys.readouterr().err
+
+
+def test_a_reset_after_the_auto_join_owes_none(joining_sessions):
+    guild = TwoChannelGuild()
+
+    async def scenario():
+        old = await joining_sessions.get_or_create(guild)
+        await joining_sessions.auto_join(guild)
+        new = await joining_sessions.reset(guild)
+        await joining_sessions.auto_join(guild)
+        return old, new
+
+    old, new = run(scenario())
+
+    assert old.joins == [FIRST_CHANNEL]
+    assert new.joins == []
+
+
+def test_a_reset_leaves_the_owed_auto_join_to_its_controller(
+    joining_sessions,
+):
+    guild = TwoChannelGuild()
+
+    async def scenario():
+        old = await joining_sessions.get_or_create(guild)
+        new = await joining_sessions.reset(guild)
+        await joining_sessions.auto_join(guild)
+        return old, new
+
+    old, new = run(scenario())
+
+    assert old.joins == []
+    assert new.joins == [FIRST_CHANNEL]
+
+
+def test_a_registration_whose_build_fails_owes_no_auto_join(
+    joining_sessions, factory
+):
+    guild = TwoChannelGuild()
+
+    async def scenario():
+        factory.fail = True
+        with pytest.raises(RuntimeError, match="factory failed"):
+            await joining_sessions.get_or_create(guild)
+        factory.fail = False
+        controller = await joining_sessions.reset(guild)
+        await joining_sessions.auto_join(guild)
+        return controller
+
+    assert run(scenario()).joins == []
