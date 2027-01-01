@@ -75,8 +75,8 @@ def album(tmp_path, monkeypatch):
     library.build_index()
 
 
-def titles(index, artist="Artist", album="Album"):
-    return [song.title for song in index[artist][album]]
+def titles(index):
+    return [song.title for song in index["Artist"]["Album"]]
 
 
 def test_an_unchanged_tree_is_rebuilt_without_reading_tags(album, reader):
