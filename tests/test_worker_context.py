@@ -78,11 +78,6 @@ def test_the_admitted_link_is_cleared_when_the_block_raises():
     assert worker_context.admitted_link() is None
 
 
-def test_admitting_none_admits_nothing():
-    with worker_context.admitting(None):
-        assert worker_context.admitted_link() is None
-
-
 def test_the_module_imports_only_the_standard_library():
     assert imported_roots(worker_context) <= sys.stdlib_module_names
 

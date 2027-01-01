@@ -428,8 +428,6 @@ def report():
 
 atexit.register(report)
 
-import aiohttp
-
 from musicbot import linkutils, loader, worker_context
 from musicbot.yt_dlp_plugins.extractor import discord
 
@@ -459,6 +457,8 @@ with worker_context.admitting(LINK):
 """
 
 FAILING_SESSION_CLOSE = """
+import aiohttp
+
 
 async def fail_to_close(self):
     raise OSError("close failed")
