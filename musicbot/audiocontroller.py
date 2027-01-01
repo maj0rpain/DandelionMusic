@@ -21,7 +21,7 @@ from typing import (
 import discord
 from config import config
 
-from musicbot import library, loader, playlists, utils
+from musicbot import admission, library, loader, playlists
 from musicbot.outcome import BatchReport, EnqueueOutcome, OutcomeKind
 from musicbot.song import Song
 from musicbot.linkutils import ALLOWED_REMOTE_SCHEMES, SiteTypes
@@ -398,13 +398,13 @@ class AudioController(object):
         self.set_volume(max(self.volume - 10, 0))
 
     async def register_voice_channel(self, channel: discord.VoiceChannel):
-        """The controller's voice entry point: GuildSessions (whose
-        auto-join calls it) and the button plugin connect or move
-        through it. GuildSessions is generic over its controller and
-        imports neither discord nor the voice utilities, and its
-        tests fake exactly this method, so callers do not inline
-        connect_to."""
-        await utils.connect_to(self.guild, channel)
+        """The controller's voice entry point: GuildSessions' auto-join
+        connects or moves the bot through it, by the admission
+        module's connect_to. GuildSessions is generic over its
+        controller and imports neither discord nor the admission
+        module, and its tests fake exactly this method, so the
+        auto-join does not inline connect_to."""
+        await admission.connect_to(self.guild, channel)
 
     def panel_snapshot(self) -> PanelSnapshot:
         """What the player panel draws: read-only, and inactive when

@@ -20,7 +20,7 @@ from musicbot.commands.library import Library, queue_songs
 from musicbot.views import MusicButton
 from musicbot.commands.music import Music, SearchView, SongButton
 from musicbot import admission
-from musicbot.utils import (
+from musicbot.admission import (
     CheckError,
     dj_check,
     get_audiocontroller,

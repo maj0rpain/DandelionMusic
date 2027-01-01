@@ -12,7 +12,7 @@ import types
 import pytest
 
 from config import config
-from musicbot.admission import RequestKind as K
+from musicbot.admission import CheckError, RequestKind as K
 from musicbot.audiocontroller import RestoreResult
 from musicbot.bot import MusicBot
 from musicbot.commands import music
@@ -20,7 +20,6 @@ from musicbot.commands.music import Music
 from musicbot.loader import SongError
 from musicbot.outcome import EnqueueOutcome, OutcomeKind
 from musicbot.playlist import LoopMode, Playlist
-from musicbot.utils import CheckError
 from discord_fakes import (
     BOTS_ONLY,
     FakeInteraction,

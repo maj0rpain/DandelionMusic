@@ -11,14 +11,14 @@ from discord.ext import commands
 
 from config import config
 from musicbot import admission, library, library_metadata
-from musicbot.bot import MusicBot
-from musicbot.outcome import render
-from musicbot.utils import (
+from musicbot.admission import (
     CheckError,
     get_audiocontroller,
     owner_check,
     joining_command,
 )
+from musicbot.bot import MusicBot
+from musicbot.outcome import render
 from musicbot.library_display import KIND_EMOJI, trim
 from musicbot.library_session import BrowseSession, Frame
 from musicbot.views import OwnedView, admit_click

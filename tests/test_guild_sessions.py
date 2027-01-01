@@ -347,7 +347,7 @@ def run_reset(guild, channel):
     import types
 
     from musicbot.commands.general import General
-    from musicbot.utils import CheckError
+    from musicbot.admission import CheckError
 
     sessions = GuildSessions(
         lambda guild: FakePanel(), ResettableController, load_settings

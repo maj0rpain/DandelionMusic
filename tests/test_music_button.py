@@ -19,9 +19,8 @@ import pytest
 
 from config import config
 from musicbot import admission
-from musicbot.utils import CheckError
 from musicbot.views import MusicButton, admit_click
-from musicbot.admission import RequestKind
+from musicbot.admission import CheckError, RequestKind
 from musicbot.bot import Context
 from discord_fakes import (
     ADMISSION_CHANNEL,

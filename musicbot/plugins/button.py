@@ -1,6 +1,6 @@
 import discord
 from discord.ext import commands
-from musicbot import admission, linkutils, loader, utils
+from musicbot import admission, linkutils, loader
 from musicbot.message_link import gate_or_refuse
 from musicbot.bot import MusicBot
 from musicbot.outcome import send_outcome
@@ -101,7 +101,7 @@ class Button(commands.Cog):
                 admitted = await admission.check(
                     ctx, admission.RequestKind.REACTION
                 )
-            except utils.CheckError:
+            except admission.CheckError:
                 return
             checked_tracks = []
             for url in links:
@@ -112,7 +112,7 @@ class Button(commands.Cog):
                 return
             try:
                 audiocontroller = await admitted.enter()
-            except utils.CheckError:
+            except admission.CheckError:
                 return
             if sett.command_channel:
                 channel = serv.get_channel_or_thread(int(sett.command_channel))

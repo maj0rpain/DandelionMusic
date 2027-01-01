@@ -14,6 +14,7 @@ from sqlalchemy.orm import sessionmaker
 
 from config import config
 from config.utils import ensure_sqlite_parent
+from musicbot.admission import VC_CONNECT_TIMEOUT, CheckError
 from musicbot.audiocontroller import AudioController
 from musicbot import library, linkutils, loader
 from musicbot.settings import (
@@ -23,7 +24,6 @@ from musicbot.settings import (
 from musicbot import guild_whitelist
 from musicbot.player_panel import PlayerPanel
 from musicbot.sessions import GuildSessions
-from musicbot.utils import VC_CONNECT_TIMEOUT, CheckError
 
 
 # Deliberately module-level, not a MusicBot method: discord.py decides

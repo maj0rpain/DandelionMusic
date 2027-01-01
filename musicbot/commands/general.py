@@ -8,15 +8,15 @@ from discord.ext.commands.view import StringView
 
 from config import config
 from musicbot import admission
-from musicbot.bot import MusicBot
-from musicbot.settings import SETTINGS, ConversionError, SettingDescriptor
-from musicbot.utils import (
+from musicbot.admission import (
     CheckError,
     dj_check,
     get_settings,
     joining_command,
     settings_admin_check,
 )
+from musicbot.bot import MusicBot
+from musicbot.settings import SETTINGS, ConversionError, SettingDescriptor
 
 # the group's default subcommand, and the one word that is not an
 # unknown setting

@@ -7,12 +7,12 @@ from discord import Attachment, Embed, app_commands
 from discord.ext import commands
 
 from config import config
-from musicbot import admission, utils, loader, playlists
+from musicbot import admission, loader, playlists
+from musicbot.admission import CheckError, dj_check, joining_command
 from musicbot.outcome import BatchReport, send_outcome
 from musicbot.player_panel import send_song_info
 from musicbot.song import Song, songs_embed
 from musicbot.bot import MusicBot, Context
-from musicbot.utils import dj_check, joining_command
 from musicbot.audiocontroller import (
     AudioController,
     RestoreResult,
@@ -124,13 +124,13 @@ class SongButton(MusicButton):
 @commands.check
 def active_only(ctx):
     if not ctx.audiocontroller.is_active():
-        raise utils.CheckError(config.QUEUE_EMPTY)
+        raise CheckError(config.QUEUE_EMPTY)
     return True
 
 
 def playlists_enabled(ctx):
     if not config.ENABLE_PLAYLISTS:
-        raise utils.CheckError(config.PLAYLISTS_ARE_DISABLED)
+        raise CheckError(config.PLAYLISTS_ARE_DISABLED)
     return True
 
 

@@ -2,7 +2,6 @@ import enum
 
 import pytest
 
-from musicbot import utils
 from musicbot.linkutils import SpotifyPlaylistTypes
 from musicbot.playlist import (
     LoopMode,
@@ -33,7 +32,3 @@ def test_members_render_as_their_value(enum_cls):
     for member in enum_cls:
         assert str(member) == member.value
         assert f"{member}" == member.value
-
-
-def test_utils_has_no_strenum_shim():
-    assert not hasattr(utils, "StrEnum")

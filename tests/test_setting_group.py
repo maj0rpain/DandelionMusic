@@ -20,7 +20,7 @@ from discord.ext.commands.view import StringView
 from config import config
 from musicbot.commands.general import General, _unmatched_word
 from musicbot.settings import SETTINGS
-from musicbot.utils import CheckError
+from musicbot.admission import CheckError
 from setting_fakes import (
     FakeDbSession,
     FakeMessage,

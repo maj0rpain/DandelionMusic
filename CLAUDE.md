@@ -22,8 +22,7 @@ Setup: copy `.env.sample` to `.env`; `BOT_TOKEN` is required.
 
 - `musicbot/__main__.py` / `run.py` - entrypoint; `run.py` is a thin forwarder.
 - `musicbot/bot.py` - `MusicBot`, custom `Context`; user-facing replies go through `ctx.send(...)`, not raw channel sends.
-- `musicbot/admission.py` - request admission: per request kind, the checks, the join and the current controller; every Music command, General's voice commands, player button, pick and reaction goes through it.
-- `musicbot/utils.py` - the joining-command marker (`joining_command`), the DJ and owner checks, `settings_admin_check` (administrator or application owner only, for `d!setting`), `CheckError`, and the voice connect port (`connect_to`, `check_voice_permissions`).
+- `musicbot/admission.py` - request admission: per request kind, the checks, the join and the current controller; every Music command, General's voice commands, player button, pick and reaction goes through it. It also holds what a decision is made of: the refusal error (`CheckError`), the session lookups (`get_audiocontroller`, `get_settings`), the permission checks (`dj_check`, `owner_check`, `is_bot_owner`, and `settings_admin_check`: administrator or application owner only, for `d!setting`), the joining-command marker (`joining_command`) and the voice connect port (`connect_to`, `VC_CONNECT_TIMEOUT`).
 - `musicbot/stdio.py` - the stdio fallback: `wrap_stdio` wraps `sys.stdout`/`sys.stderr` in `OutputWrapper`, which writes to `log.txt` once the real stream fails; called by the entrypoint and by each loader worker's start-up; imports only the standard library.
 - `musicbot/dependencies.py` - `check_dependencies` alone: the start-up probe that raises `RuntimeError` when ffmpeg or opus is missing; called by the entrypoint.
 - `musicbot/sessions.py` - `GuildSessions` (`bot.sessions`): each guild's settings, controller and player panel, their creation, lookup (`None` when not registered) and disposal.
@@ -63,6 +62,7 @@ Setup: copy `.env.sample` to `.env`; `BOT_TOKEN` is required.
 - `musicbot/library_display.py` imports nothing from the project (`tests/test_library_display.py` asserts it) - don't add imports.
 - `musicbot/linkutils.py` imports nothing from `musicbot.loader` (`tests/test_linkutils.py` asserts it) - don't add that import.
 - `musicbot/message_link.py` imports nothing from `musicbot.loader` or `musicbot.linkutils` at module level (`tests/test_message_link.py` asserts it) - don't add those imports.
+- `musicbot/admission.py` imports nothing from the project (the `musicbot` package) at runtime: only the standard library, `discord` and `config`, with the project's types inside `if TYPE_CHECKING:` (`tests/test_admission.py` asserts it) - don't add imports.
 - `musicbot/stdio.py` imports only the standard library (`tests/test_stdio.py` asserts it) - don't add other imports.
 
 ## Agent skills

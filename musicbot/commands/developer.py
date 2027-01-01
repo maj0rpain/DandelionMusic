@@ -16,8 +16,8 @@ from aioconsole import aexec
 
 from musicbot.bot import MusicBot
 from musicbot import guild_whitelist
+from musicbot.admission import is_bot_owner, owner_check
 from musicbot.guild_whitelist import Outcome
-from musicbot.utils import is_bot_owner, owner_check
 
 
 class Splitter(TextWrapper):
