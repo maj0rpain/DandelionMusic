@@ -815,7 +815,8 @@ class AudioController(object):
 
     async def udisconnect(self, reason: str):
         """Stops playback and leaves voice. Returns (or raises what the
-        disconnect raised) once the stop's queue backup is on disk."""
+        disconnect raised) once the stop's queue backup write has
+        finished (a failed one is logged)."""
         self._supersede_sweep()
         try:
             async with self.playback.teardown() as had_session:
