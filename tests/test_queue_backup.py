@@ -698,8 +698,10 @@ def test_only_the_latest_save_during_a_held_write_is_written_next(
 
 
 def test_load_answers_from_the_newest_unfinished_save(backup, held_write):
+    playlist = _playlist()
+
     async def scenario():
-        backup.save(_playlist())
+        backup.save(playlist)
         await held_write.reached()
         writing = backup.load()
         backup.save(_names("waiting"))
@@ -711,7 +713,7 @@ def test_load_answers_from_the_newest_unfinished_save(backup, held_write):
 
     full, _ = writing.queue
     assert _fields(full) == _fields(_full_song())
-    assert full.download_info is not _full_song().download_info
+    assert full.download_info is not playlist.playque[0].download_info
     assert writing.loop is LoopMode.ALL
     assert list(waiting.names) == ["waiting"]
 

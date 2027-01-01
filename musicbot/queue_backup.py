@@ -19,7 +19,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from enum import Enum
 from pathlib import Path
-from traceback import print_exc
+from traceback import print_exception
 from types import NoneType
 from typing import Optional, Sequence
 from weakref import WeakValueDictionary
@@ -136,13 +136,14 @@ class QueueBackup:
                 self._finished = record
 
     def _log_failure(self, error: Exception) -> None:
-        """Logs a failed write; called while handling `error`."""
+        """Logs a failed write, with the traceback unless `error` is an
+        `OSError`."""
         print(
             f"Queue backup write failed in guild {self._log_label}: {error!r}",
             file=sys.stderr,
         )
         if not isinstance(error, OSError):
-            print_exc(file=sys.stderr)
+            print_exception(error, file=sys.stderr)
 
     def _write(self, record: dict) -> None:
         """Replaces the file whole, then drops the legacy pickle it
