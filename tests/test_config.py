@@ -262,6 +262,58 @@ def test_dockerfile_declares_no_bot_setting_as_arg_or_env():
             )
 
 
+def test_dockerfile_dependency_install_compiles_bytecode():
+    commands = dockerfile_commands()
+    assert "--compile-bytecode" in commands[_uv_sync_index(commands)].split()
+
+
+def _compileall_indices(commands):
+    return _indices_where(commands, lambda c: "compileall" in c)
+
+
+def test_dockerfile_compiles_the_application_packages():
+    commands = dockerfile_commands()
+    # Ending there, nothing after the compile can hide its failure.
+    (compile_app,) = _indices_where(
+        commands, lambda c: c.endswith("compileall -q musicbot config")
+    )
+    (copy_all,) = _indices_where(commands, lambda c: c.startswith("COPY . ."))
+    (venv_path,) = _indices_where(
+        commands, lambda c: c.startswith('ENV PATH="/app/.venv/bin:')
+    )
+    assert compile_app > copy_all
+    assert compile_app > venv_path
+    # compileall exits 0 on a missing directory.
+    assert (REPO_ROOT / "musicbot").is_dir()
+    assert (REPO_ROOT / "config").is_dir()
+
+
+def test_dockerfile_compiles_the_standard_library_before_any_copy():
+    commands = dockerfile_commands()
+    (compile_stdlib,) = [
+        i for i in _compileall_indices(commands) if "sysconfig" in commands[i]
+    ]
+    assert re.search(r" -x \S*site-packages", commands[compile_stdlib])
+    context_copies = _indices_where(
+        commands, lambda c: c.startswith("COPY ") and "--from=" not in c
+    )
+    assert compile_stdlib < context_copies[0]
+
+
+def test_dockerfile_compileall_names_no_python_minor_version():
+    # compileall exits 0 on a missing directory, so a literal path would
+    # silently stop compiling when the image's Python minor moves.
+    commands = dockerfile_commands()
+    for i in _compileall_indices(commands):
+        assert not re.search(r"python3\.\d", commands[i])
+
+
+def test_dockerfile_compiles_before_switching_user():
+    commands = dockerfile_commands()
+    first_user = _indices_where(commands, lambda c: c.startswith("USER "))[0]
+    assert all(i < first_user for i in _compileall_indices(commands))
+
+
 def _compose_services():
     import yaml
 
