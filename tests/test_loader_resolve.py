@@ -84,7 +84,6 @@ def downloader(monkeypatch, shared_downloader):
     monkeypatch.setattr(loader, "_downloader", shared_downloader)
     _Target.calls = 0
     _Shortener.result = {}
-    return shared_downloader
 
 
 def _route_input_to(monkeypatch, cls):
