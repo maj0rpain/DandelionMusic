@@ -24,6 +24,8 @@ Setup: copy `.env.sample` to `.env`; `BOT_TOKEN` is required.
 - `musicbot/bot.py` - `MusicBot`, custom `Context`; user-facing replies go through `ctx.send(...)`, not raw channel sends.
 - `musicbot/admission.py` - request admission: per request kind, the checks, the join and the current controller; every Music command, General's voice commands, player button, pick and reaction goes through it.
 - `musicbot/utils.py` - the joining-command marker (`joining_command`), the DJ and owner checks, `settings_admin_check` (administrator or application owner only, for `d!setting`), `CheckError`, and the voice connect port (`connect_to`, `check_voice_permissions`).
+- `musicbot/stdio.py` - the stdio fallback: `wrap_stdio` wraps `sys.stdout`/`sys.stderr` in `OutputWrapper`, which writes to `log.txt` once the real stream fails; called by the entrypoint and by each loader worker's start-up; imports only the standard library.
+- `musicbot/dependencies.py` - `check_dependencies` alone: the start-up probe that raises `RuntimeError` when ffmpeg or opus is missing; called by the entrypoint.
 - `musicbot/sessions.py` - `GuildSessions` (`bot.sessions`): each guild's settings, controller and player panel, their creation, lookup (`None` when not registered) and disposal.
 - `musicbot/audiocontroller.py` - per-guild controller over the queue: volume, loop, inactivity timer, preload sweep; its public methods delegate the start/advance/stop state machine to `Playback`.
 - `musicbot/player_panel.py` - `PlayerPanel` (one per guild, built by `GuildSessions`): the destination channel, announcements, the player message, its refresh and its stale-message/expired-token recovery; implements the controller's panel port. `PanelSnapshot` (defined in `musicbot/panel_snapshot.py` so the controller can build one without importing the panel) is the controller's read-only state it draws from.
@@ -61,6 +63,7 @@ Setup: copy `.env.sample` to `.env`; `BOT_TOKEN` is required.
 - `musicbot/library_display.py` imports nothing from the project (`tests/test_library_display.py` asserts it) - don't add imports.
 - `musicbot/linkutils.py` imports nothing from `musicbot.loader` (`tests/test_linkutils.py` asserts it) - don't add that import.
 - `musicbot/message_link.py` imports nothing from `musicbot.loader` or `musicbot.linkutils` at module level (`tests/test_message_link.py` asserts it) - don't add those imports.
+- `musicbot/stdio.py` imports only the standard library (`tests/test_stdio.py` asserts it) - don't add other imports.
 
 ## Agent skills
 

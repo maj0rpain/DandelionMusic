@@ -75,11 +75,11 @@ def worker_state_is_set():
 def worker_stdio_is_wrapped():
     import sys
 
-    from musicbot import utils
+    from musicbot import stdio
 
     return {
-        "stdout": isinstance(sys.stdout, utils.OutputWrapper),
-        "stderr": isinstance(sys.stderr, utils.OutputWrapper),
+        "stdout": isinstance(sys.stdout, stdio.OutputWrapper),
+        "stderr": isinstance(sys.stderr, stdio.OutputWrapper),
     }
 
 
@@ -160,21 +160,33 @@ import json
 import runpy
 import sys
 
-from musicbot import utils
+from musicbot import dependencies, stdio
 from musicbot.bot import MusicBot
 
+dependency_probes = []
 seen = {}
+
+
+def wrapped_streams():
+    return {
+        "stdout": isinstance(sys.stdout, stdio.OutputWrapper),
+        "stderr": isinstance(sys.stderr, stdio.OutputWrapper),
+    }
+
+
+def record_dependency_probe():
+    dependency_probes.append(wrapped_streams())
 
 
 def run_without_connecting(self, *args, **kwargs):
     # by now discord.py would build its logging handler on sys.stderr
-    seen["stdout_wrapped"] = isinstance(sys.stdout, utils.OutputWrapper)
-    seen["stderr_wrapped"] = isinstance(sys.stderr, utils.OutputWrapper)
+    seen["wrapped_at_run"] = wrapped_streams()
+    seen["dependency_probes_before_run"] = list(dependency_probes)
 
 
 # the network and the ffmpeg binary are the boundaries stubbed here
 MusicBot.run = run_without_connecting
-utils.check_dependencies = lambda: None
+dependencies.check_dependencies = record_dependency_probe
 runpy.run_module("musicbot", run_name="__main__")
 print(json.dumps(seen))
 """
@@ -272,6 +284,15 @@ def lifecycle(tmp_path_factory):
     )
 
 
+@pytest.fixture(scope="module")
+def entrypoint(tmp_path_factory):
+    return _observed(
+        _run_in_fresh_interpreter(
+            tmp_path_factory.mktemp("entrypoint"), ENTRYPOINT_PROBE
+        )
+    )
+
+
 def test_importing_musicbot_exits_cleanly_with_empty_stderr(import_result):
     assert (import_result.returncode, import_result.stderr) == (0, "")
 
@@ -311,13 +332,17 @@ def test_importing_musicbot_leaves_the_spawn_process_class_alone(
 
 
 def test_entrypoint_wraps_stdout_and_stderr_before_running_the_bot(
-    tmp_path,
+    entrypoint,
 ):
-    observed = _observed(_run_in_fresh_interpreter(tmp_path, ENTRYPOINT_PROBE))
-    assert (observed["stdout_wrapped"], observed["stderr_wrapped"]) == (
-        True,
-        True,
-    )
+    assert entrypoint["wrapped_at_run"] == {"stdout": True, "stderr": True}
+
+
+def test_entrypoint_probes_dependencies_on_wrapped_streams_before_running(
+    entrypoint,
+):
+    assert entrypoint["dependency_probes_before_run"] == [
+        {"stdout": True, "stderr": True}
+    ]
 
 
 def test_music_bot_can_be_built_with_no_current_event_loop(tmp_path):
