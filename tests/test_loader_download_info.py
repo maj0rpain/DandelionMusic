@@ -39,14 +39,19 @@ FULL = {
 }
 
 
-@pytest.fixture
-def downloader(monkeypatch):
+@pytest.fixture(scope="module")
+def shared_downloader():
     ydl = loader._new_downloader()
     ydl.add_info_extractor(_Full())
-    monkeypatch.setattr(loader, "_downloader", ydl)
+    return ydl
+
+
+@pytest.fixture
+def downloader(monkeypatch, shared_downloader):
+    monkeypatch.setattr(loader, "_downloader", shared_downloader)
     _Full.result = dict(FULL)
     monkeypatch.setattr(loader, "identify_url", lambda url: _Full)
-    return ydl
+    return shared_downloader
 
 
 def test_an_extracted_song_keeps_the_listed_keys(downloader):

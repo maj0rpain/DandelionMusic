@@ -58,15 +58,33 @@ class _Playlist(InfoExtractor):
         return self.playlist_result(entries, "p", "list")
 
 
-@pytest.fixture
-def downloader(monkeypatch):
+class _Middle(InfoExtractor):
+    _VALID_URL = r"https://middle\.test/.*"
+    IE_NAME = "fakemiddle"
+
+    def _real_extract(self, url):
+        return {
+            "_type": "url",
+            "url": TARGET,
+            "ie_key": _Target.ie_key(),
+            "id": "m",
+        }
+
+
+@pytest.fixture(scope="module")
+def shared_downloader():
     ydl = loader._new_downloader()
-    for cls in (_Target, _FailingTarget, _Shortener, _Playlist):
+    for cls in (_Target, _FailingTarget, _Shortener, _Playlist, _Middle):
         ydl.add_info_extractor(cls())
-    monkeypatch.setattr(loader, "_downloader", ydl)
+    return ydl
+
+
+@pytest.fixture
+def downloader(monkeypatch, shared_downloader):
+    monkeypatch.setattr(loader, "_downloader", shared_downloader)
     _Target.calls = 0
     _Shortener.result = {}
-    return ydl
+    return shared_downloader
 
 
 def _route_input_to(monkeypatch, cls):
@@ -92,21 +110,8 @@ def test_short_link_loads_as_the_targets_stream(downloader, monkeypatch):
 
 
 def test_chain_of_several_hops_loads_the_final_stream(downloader, monkeypatch):
-    class Middle(InfoExtractor):
-        _VALID_URL = r"https://middle\.test/.*"
-        IE_NAME = "fakemiddle"
-
-        def _real_extract(self, url):
-            return {
-                "_type": "url",
-                "url": TARGET,
-                "ie_key": _Target.ie_key(),
-                "id": "m",
-            }
-
-    downloader.add_info_extractor(Middle())
     _route_input_to(monkeypatch, _Shortener)
-    _shortener_returns("https://middle.test/x", ie_key=Middle.ie_key())
+    _shortener_returns("https://middle.test/x", ie_key=_Middle.ie_key())
 
     result = loader._load_song(SHORT)
 
