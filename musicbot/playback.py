@@ -3,7 +3,8 @@ connection: which track is starting or playing, which comes next, and
 when the playlist backup is written.
 
 Playback depends only on the narrow ports its owner injects (callables,
-a timer and a log label), never on the bot, the guild or the queue.
+a timer, a log label and the connect timeout), never on the bot, the
+guild or the queue.
 discord.py's `after=` callback runs on its audio thread and only hops
 to the loop (`call_soon_threadsafe`); everything else here is
 loop-only.

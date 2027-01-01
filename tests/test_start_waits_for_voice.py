@@ -3,6 +3,7 @@ connected (a reconnect, a move, a join still in flight) waits for the
 connection, for at most the voice connect timeout, and then plays."""
 
 import asyncio
+import sys
 import types
 
 import pytest
@@ -207,12 +208,14 @@ def test_an_enqueue_during_the_wait_only_queues(controller, instant_sleep):
 
 
 def test_a_restore_during_the_wait_is_refused(controller, instant_sleep):
+    ac = sys.modules[type(controller).__module__]
+
     async def act():
         return controller.load_backup()
 
     _, result = _during_the_wait(controller, "a", act=act)
 
-    assert result.name == "REFUSED_WHILE_ACTIVE"
+    assert result is ac.RestoreResult.REFUSED_WHILE_ACTIVE
     assert _played(controller) == ["a"]
 
 
@@ -264,6 +267,7 @@ def test_a_second_skip_during_a_reconnect_plays_the_track_after(
 def test_a_restore_while_not_connected_plays_once_the_client_connects(
     controller, instant_sleep
 ):
+    ac = sys.modules[type(controller).__module__]
     _queue(controller, "a", "b")
     _save_backup(controller)
     controller.playlist.playque.clear()
@@ -277,7 +281,7 @@ def test_a_restore_while_not_connected_plays_once_the_client_connects(
         _reconnected(controller)
         return await restore
 
-    assert _run(controller, scenario).name == "RESTORED"
+    assert _run(controller, scenario) is ac.RestoreResult.RESTORED
     assert _played(controller) == ["a"]
     assert _titles(controller) == ["a", "b"]
     _assert_session_kept(controller)

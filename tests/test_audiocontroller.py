@@ -24,7 +24,6 @@ from controller_helpers import (
     _recording_downloads,
     _backup,
     _backup_path,
-    _end_track,
     _fake_ffmpeg,
     _local_batch,
     _played,
@@ -538,6 +537,14 @@ def _in_thread(fn, *args):
     thread.start()
     thread.join()
     return outcome["thread"], outcome.get("error")
+
+
+def _end_track(voice_client):
+    """Ends the playing track as the audio itself running out does:
+    the player goes idle, and the track's `after` callback is handed
+    back for the test to fire from whichever thread it likes."""
+    voice_client.playing = False
+    return voice_client.detach_after()
 
 
 async def _start_and_end_first_track(controller):

@@ -93,14 +93,6 @@ def _run_while_playing(controller, intent):
     return _run(controller, scenario)
 
 
-def _end_track(voice_client):
-    """Ends the playing track as the audio itself running out does:
-    the player goes idle, and the track's `after` callback is handed
-    back for the test to fire from whichever thread it likes."""
-    voice_client.playing = False
-    return voice_client.detach_after()
-
-
 class _FakeFFmpeg:
     """Stands in for ffmpeg: records the stream it was asked to open
     and the keyword arguments it was built with."""
