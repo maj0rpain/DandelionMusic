@@ -853,16 +853,12 @@ def test_a_flush_on_a_new_loop_writes_the_snapshot_left_waiting(
     assert _written_names(backup) == ["waiting"]
 
 
-@pytest.mark.parametrize("loop", ["a new loop", "no loop"])
 def test_a_save_after_the_loop_ended_writes_its_newer_snapshot(
-    backup, held_write, loop
+    backup, held_write, save
 ):
     _end_a_loop_with_a_snapshot_waiting(backup, held_write)
 
-    if loop == "no loop":
-        backup.save(_names("newer"))
-    else:
-        run(_save_and_flush(backup, _names("newer")))
+    save(backup, _names("newer"))
 
     assert _written_names(backup) == ["newer"]
     assert list(backup.load().names) == ["newer"]

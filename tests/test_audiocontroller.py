@@ -1671,9 +1671,6 @@ def test_a_track_end_after_the_idle_timer_expired_starts_it_again(
         await controller.timer.start()
         await _settle()
         assert len(disconnects) == 1
-        # the disconnect, and the timer that ran it, end with the flush
-        await controller.backup.flush()
-        await _settle()
         after(None)
         await _settle()
         return disconnects
