@@ -48,6 +48,7 @@ from helpers import (
     assert_logged_with_traceback,
     attribute_names,
     imported_names,
+    names_taken_from,
     run,
 )
 
@@ -2453,13 +2454,8 @@ def test_the_controller_imports_nothing_from_discord_ui():
 def test_the_controller_takes_only_open_source_to_build_a_source():
     import musicbot.audiocontroller as module
 
-    imported = imported_names(module)
-
-    assert "subprocess" not in imported
-    assert {n for n in imported if n.startswith("musicbot.audio_source")} == {
-        "musicbot.audio_source",
-        "musicbot.audio_source.open_source",
-    }
+    assert "subprocess" not in imported_names(module)
+    assert names_taken_from(module, "musicbot.audio_source") == {"open_source"}
 
 
 def test_a_play_starts_announced_on_the_panel(controller, monkeypatch):
