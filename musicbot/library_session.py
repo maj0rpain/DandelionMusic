@@ -13,6 +13,12 @@ under TYPE_CHECKING alone and read by duck-typing (`.art`, `.stats`),
 because importing `musicbot.library_metadata` would pull in linkutils,
 the loader and yt_dlp. The session does no I/O.
 
+Each of the three moves (`descend`, `back`, `page_by`) returns one
+`Move`, which carries its own undo and, on a level change, the token
+for the new level's enrichment. Moving, clearing the drawn enrichment
+and issuing the token are one synchronous call, so no click can come
+between them.
+
 The no-await rule is "build the frame, then await the edit": a frame
 is built from the state in one synchronous call, so it cannot describe
 two levels.
@@ -291,9 +297,27 @@ class Frame(NamedTuple):
         return self.attachment.key if self.attachment else None
 
 
-class Snapshot(NamedTuple):
-    position: library_browse.Position
-    enrichment: Optional["library_metadata.Enrichment"]
+class Move(NamedTuple):
+    """What one move of the session did, and how to take it back.
+
+    Call `undo` at most once, and only when the move's own draw did
+    not land. After a level change's `undo`, do not offer that move's
+    own `token`: the session would accept it, for the level it is no
+    longer on."""
+
+    changed_level: bool
+    # the (artist, album, filename) of a picked track, else None
+    track: Optional[Tuple[str, str, str]]
+    # what offer_enrichment() accepts for the level just entered; None
+    # when the level did not change
+    token: Optional[int]
+    # a level change's puts back the position and the drawn enrichment,
+    # a page turn's the position only, any other move's nothing
+    undo: Callable[[], None]
+
+
+def _nothing_to_undo() -> None:
+    """The undo of a move that changed nothing."""
 
 
 class BrowseSession:
@@ -304,25 +328,52 @@ class BrowseSession:
         # landed()
         self._attached: Optional[str] = None
 
-    # -- cursor moves ----------------------------------------------
+    # -- moves -----------------------------------------------------
 
-    def descend(self, entry: str) -> library_browse.Descent:
-        return self._cursor.descend(entry)
+    def descend(self, entry: str) -> Move:
+        """Picks `entry`: a level down, or at the song level a track,
+        which changes neither the page nor the drawn enrichment."""
+        undo = self._level_undo()
+        descent = self._cursor.descend(entry)
+        if not descent.changed_level:
+            return Move(False, descent.track, None, _nothing_to_undo)
+        return self._entered_level(undo)
 
-    def back(self) -> bool:
-        return self._cursor.back()
+    def back(self) -> Move:
+        """One level up; at the root, a move that changes nothing."""
+        undo = self._level_undo()
+        if not self._cursor.back():
+            return Move(False, None, None, _nothing_to_undo)
+        return self._entered_level(undo)
 
-    def page_by(self, delta: int) -> None:
+    def page_by(self, delta: int) -> Move:
+        """Turns the page, clamped to the pages that exist. Its undo
+        leaves the drawn enrichment alone, so one taken since the turn
+        stays drawn."""
+        position = self._cursor.position()
         self._cursor.page_by(delta)
+        return Move(False, None, None, lambda: self._cursor.restore(position))
+
+    def _level_undo(self) -> Callable[[], None]:
+        """An undo back to the position and the drawn enrichment of
+        now. The cursor's level_revision stays bumped, so a token from
+        before the move is still refused after it."""
+        position = self._cursor.position()
+        enrichment = self._enrichment
+
+        def undo() -> None:
+            self._cursor.restore(position)
+            self._enrichment = enrichment
+
+        return undo
+
+    def _entered_level(self, undo: Callable[[], None]) -> Move:
+        """The move onto the level the cursor has just entered, where
+        the old level's enrichment is no longer drawn."""
+        self._enrichment = None
+        return Move(True, None, self._cursor.level_revision, undo)
 
     # -- the drawn enrichment --------------------------------------
-
-    def enter_level(self) -> int:
-        """Call after a level change: forgets the old level's drawn
-        enrichment and returns the token an enrichment resolved for
-        this level offers back."""
-        self._enrichment = None
-        return self._cursor.level_revision
 
     def offer_enrichment(self, token: int, enrichment) -> bool:
         """Takes `enrichment` only if `token` is still the current
@@ -333,22 +384,11 @@ class BrowseSession:
         self._enrichment = enrichment
         return True
 
-    # -- undo ------------------------------------------------------
-
-    def snapshot(self) -> Snapshot:
-        return Snapshot(self._cursor.position(), self._enrichment)
-
-    def restore(self, snap: Snapshot) -> None:
-        self._cursor.restore(snap.position)
-        self._enrichment = snap.enrichment
+    # -- narrow reads ----------------------------------------------
 
     def position(self) -> library_browse.Position:
+        """Where the session is, page included."""
         return self._cursor.position()
-
-    def restore_position(self, position: library_browse.Position) -> None:
-        self._cursor.restore(position)
-
-    # -- narrow reads ----------------------------------------------
 
     def scope(self) -> Tuple[Optional[str], Optional[str]]:
         """The (artist, album) of the screen shown now."""

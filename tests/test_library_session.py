@@ -23,18 +23,24 @@ def session(index=INDEX, page_size=2):
     return BrowseSession(index, page_size)
 
 
+def entered_artist(page_size=2):
+    """A session just moved to Radiohead, and the move that did it."""
+    s = session(page_size=page_size)
+    return s, s.descend("Radiohead")
+
+
+def entered_album():
+    """A session just moved to OK Computer, and the move that did it."""
+    s, _ = entered_artist()
+    return s, s.descend("OK Computer")
+
+
 def at_artist():
-    s = session()
-    s.descend("Radiohead")
-    s.enter_level()
-    return s
+    return entered_artist()[0]
 
 
 def at_album():
-    s = at_artist()
-    s.descend("OK Computer")
-    s.enter_level()
-    return s
+    return entered_album()[0]
 
 
 EMBEDDED = Enrichment(
@@ -46,78 +52,140 @@ URL = Enrichment(
 )
 
 
-class TestUndo:
-    def test_level_change_undone_restores_position_and_enrichment(self):
-        s = at_artist()
-        token = s.enter_level()
-        assert s.offer_enrichment(token, URL)
-        snap = s.snapshot()
+class TestLevelChange:
+    def test_descend_enters_the_level_with_a_token_it_accepts(self):
+        s, move = entered_artist()
+        assert move.changed_level is True
+        assert move.track is None
+        assert s.scope() == ("Radiohead", None)
+        assert s.offer_enrichment(move.token, URL) is True
+        assert s.frame().thumbnail == "http://x/y.jpg"
+
+    def test_back_enters_the_level_above_with_a_token_it_accepts(self):
+        s = at_album()
+        move = s.back()
+        assert move.changed_level is True
+        assert move.track is None
+        assert s.scope() == ("Radiohead", None)
+        assert s.offer_enrichment(move.token, URL) is True
+
+    def test_level_change_clears_the_drawn_enrichment(self):
+        s, artist = entered_artist()
+        s.offer_enrichment(
+            artist.token,
+            Enrichment(stats=external_stats(listeners=5000), art=EMBEDDED.art),
+        )
+        assert s.frame().attachment is not None
         s.descend("Kid A")
-        s.enter_level()
-        s.restore(snap)
-        assert s.position() == ("Radiohead", None, 0)
+        f = s.frame()
+        assert f.thumbnail is None and f.attachment is None
+        assert "Listeners" not in dict(f.fields)
+
+    def test_back_clears_the_drawn_enrichment(self):
+        s, album = entered_album()
+        s.offer_enrichment(album.token, EMBEDDED)
+        s.back()
+        f = s.frame()
+        assert f.thumbnail is None and f.attachment is None
+
+
+class TestMoveOnTheSameLevel:
+    def test_back_at_the_root_changes_nothing(self):
+        s = session()
+        s.page_by(1)
+        before = s.position(), s.frame()
+        move = s.back()
+        assert move[:3] == (False, None, None)
+        assert (s.position(), s.frame()) == before
+        move.undo()
+        assert (s.position(), s.frame()) == before
+
+    def test_track_pick_reports_the_track_and_changes_nothing(self):
+        songs = [library_song("Airbag"), library_song("Lucky")]
+        s = session({"Radiohead": {"OK Computer": songs}}, page_size=1)
+        s.descend("Radiohead")
+        album = s.descend("OK Computer")
+        s.offer_enrichment(album.token, URL)
+        s.page_by(1)
+        before = s.position(), s.frame()
+        move = s.descend("Lucky.flac")
+        assert move[:3] == (
+            False,
+            ("Radiohead", "OK Computer", "Lucky.flac"),
+            None,
+        )
+        assert (s.position(), s.frame()) == before
+        move.undo()
+        assert (s.position(), s.frame()) == before
+
+    def test_page_turn_reports_no_level_change(self):
+        s, artist = entered_artist(page_size=1)
+        move = s.page_by(1)
+        assert move[:3] == (False, None, None)
+        assert s.position().page == 1
+        assert s.offer_enrichment(artist.token, URL) is True
+
+    def test_clamped_page_turn_is_still_a_move(self):
+        s, _ = entered_artist(page_size=1)
+        s.page_by(1)
+        move = s.page_by(5)
+        assert move[:3] == (False, None, None)
+        assert s.position().page == 1
+        move.undo()
+        assert s.position().page == 1
+
+
+class TestUndo:
+    def test_back_undone_restores_position_and_enrichment(self):
+        s, album = entered_album()
+        s.offer_enrichment(album.token, URL)
+        s.back().undo()
+        assert s.position() == ("Radiohead", "OK Computer", 0)
+        assert s.frame().thumbnail == "http://x/y.jpg"
+
+    def test_level_change_undone_restores_position_and_enrichment(self):
+        s, artist = entered_artist(page_size=1)
+        assert s.offer_enrichment(artist.token, URL)
+        s.page_by(1)
+        move = s.descend("Kid A")
+        move.undo()
+        assert s.position() == ("Radiohead", None, 1)
         assert s.frame().thumbnail == "http://x/y.jpg"
 
     def test_page_turn_undone_keeps_the_drawn_enrichment(self):
-        s = session()
-        token = s.enter_level()
-        s.offer_enrichment(token, URL)
-        pos = s.position()
-        s.page_by(1)
-        s.restore_position(pos)
-        assert s.position().page == 0
+        s, artist = entered_artist(page_size=1)
+        s.offer_enrichment(artist.token, URL)
+        s.page_by(1).undo()
+        assert s.position() == ("Radiohead", None, 0)
+        assert s.frame().thumbnail == "http://x/y.jpg"
+
+    def test_page_turn_undone_keeps_an_enrichment_taken_after_it(self):
+        s, artist = entered_artist(page_size=1)
+        move = s.page_by(1)
+        s.offer_enrichment(artist.token, URL)
+        move.undo()
+        assert s.position() == ("Radiohead", None, 0)
         assert s.frame().thumbnail == "http://x/y.jpg"
 
 
 class TestStaleness:
     def test_stale_enrichment_is_dropped(self):
-        s = at_artist()
-        token = s.enter_level()
+        s, artist = entered_artist()
         s.descend("Kid A")
-        s.enter_level()
-        assert s.offer_enrichment(token, URL) is False
+        assert s.offer_enrichment(artist.token, URL) is False
         assert s.frame().thumbnail is None
 
     def test_undone_level_change_still_drops_earlier_token(self):
-        s = at_artist()
-        token = s.enter_level()
-        snap = s.snapshot()
-        s.descend("Kid A")
-        s.restore(snap)
-        assert s.offer_enrichment(token, URL) is False
-
-    def test_level_change_clears_the_drawn_enrichment(self):
-        s = at_artist()
-        s.offer_enrichment(
-            s.enter_level(),
-            Enrichment(
-                stats=external_stats(listeners=5000),
-                art=EMBEDDED.art,
-            ),
-        )
-        assert s.frame().attachment is not None
-        s.back()
-        s.enter_level()
-        f = s.frame()
-        assert f.thumbnail is None and f.attachment is None
-        s.descend("Radiohead")
-        s.descend("Kid A")
-        s.enter_level()
-        f = s.frame()
-        assert f.thumbnail is None and f.attachment is None
-        assert "Listeners" not in dict(f.fields)
-
-    def test_page_turn_keeps_the_level_revision(self):
-        s = session()
-        token = s.enter_level()
-        s.page_by(1)
-        assert s.offer_enrichment(token, URL) is True
+        s, artist = entered_artist()
+        s.descend("Kid A").undo()
+        assert s.offer_enrichment(artist.token, URL) is False
+        assert s.frame().thumbnail is None
 
 
 class TestAttachments:
     def test_change_until_landed_then_not(self):
-        s = at_artist()
-        s.offer_enrichment(s.enter_level(), EMBEDDED)
+        s, artist = entered_artist()
+        s.offer_enrichment(artist.token, EMBEDDED)
         f = s.frame()
         assert f.attachments_change is True
         assert f.attachment.key == "Radiohead/None.png"
@@ -126,17 +194,16 @@ class TestAttachments:
         assert s.frame().attachments_change is False
 
     def test_failed_edit_leaves_the_key_unchanged(self):
-        s = at_artist()
-        s.offer_enrichment(s.enter_level(), EMBEDDED)
+        s, artist = entered_artist()
+        s.offer_enrichment(artist.token, EMBEDDED)
         s.frame()  # edit failed: landed() not called
         assert s.frame().attachments_change is True
 
     def test_page_turn_repairs_a_failed_enrichment_edit(self):
         # page_size=1 makes Radiohead's two albums two pages
-        s = session(page_size=1)
-        s.descend("Radiohead")
+        s, artist = entered_artist(page_size=1)
         s.landed(s.frame())
-        s.offer_enrichment(s.enter_level(), EMBEDDED)
+        s.offer_enrichment(artist.token, EMBEDDED)
         # enrichment edit failed, then the user turns a real page
         s.page_by(1)
         assert s.position().page == 1
@@ -145,19 +212,18 @@ class TestAttachments:
         assert f.attachment.key == "Radiohead/None.png"
 
     def test_leaving_an_attached_level_changes_the_attachment(self):
-        s = at_artist()
-        s.offer_enrichment(s.enter_level(), EMBEDDED)
+        s, artist = entered_artist()
+        s.offer_enrichment(artist.token, EMBEDDED)
         s.landed(s.frame())
         s.back()
-        s.enter_level()
         f = s.frame()
         assert f.attachments_change is True and f.attachment is None
         s.landed(f)
         assert s.frame().attachments_change is False
 
     def test_url_art_needs_no_attachment(self):
-        s = at_artist()
-        s.offer_enrichment(s.enter_level(), URL)
+        s, artist = entered_artist()
+        s.offer_enrichment(artist.token, URL)
         f = s.frame()
         assert f.attachment is None and f.attachments_change is False
 
@@ -203,9 +269,9 @@ class TestFrameText:
         assert f.description == "*Rock*"
 
     def test_enrichment_tags_override_genres(self):
-        s = at_album()
+        s, album = entered_album()
         s.offer_enrichment(
-            s.enter_level(),
+            album.token,
             Enrichment(
                 stats=external_stats(
                     listeners=1500, tags=("a", "b"), popularity=80
@@ -270,6 +336,20 @@ class TestStatFieldBuilder:
 
 
 class TestTheSeam:
+    def test_public_methods_are_pinned(self):
+        public = {n for n in vars(BrowseSession) if not n.startswith("_")}
+        assert public == {
+            "descend",
+            "back",
+            "page_by",
+            "offer_enrichment",
+            "position",
+            "scope",
+            "tracks",
+            "frame",
+            "landed",
+        }
+
     def test_imports_are_pinned(self):
         names = imported_names(library_session, skip_type_checking=True)
         assert {n for n in names if n.startswith("musicbot")} == {
@@ -306,9 +386,9 @@ class TestTrimAndFormat:
 
     def test_count_rounds_before_choosing_unit(self):
         def listeners(value):
-            s = at_album()
+            s, album = entered_album()
             s.offer_enrichment(
-                s.enter_level(),
+                album.token,
                 Enrichment(
                     stats=external_stats(listeners=value),
                     art=None,
