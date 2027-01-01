@@ -16,6 +16,7 @@ from config import config
 from config.utils import ensure_sqlite_parent
 from musicbot.audiocontroller import AudioController
 from musicbot import library, linkutils, loader
+from musicbot.setting_descriptors import load_many
 from musicbot.settings import (
     GuildSettings,
     run_migrations,
@@ -85,7 +86,7 @@ class MusicBot(commands.Bot):
                 lambda: self.sessions.settings(guild),
             ),
             lambda guild, panel: AudioController(self, guild, panel),
-            lambda guilds: GuildSettings.load_many(self, guilds),
+            lambda guilds: load_many(self, guilds),
         )
 
         ensure_sqlite_parent(config.DATABASE)

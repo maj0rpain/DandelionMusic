@@ -1,11 +1,12 @@
-"""GuildSettings.load_many tolerates another loader creating a row
-between its select and its insert."""
+"""load_many tolerates another loader creating a row between its select
+and its insert."""
 
 import types
 
 import pytest
 from sqlalchemy.exc import IntegrityError
 
+from musicbot.setting_descriptors import load_many
 from musicbot.settings import GuildSettings
 from db_seam import FailingSessionFactory, seed_settings, with_db
 
@@ -42,7 +43,7 @@ def test_mixed_request_returns_all_in_input_order():
         await seed_settings(factory, 3)
         bot = racing_bot(factory, ["2"])
         guilds = [FakeGuild(2), FakeGuild(1), FakeGuild(3)]
-        result = await GuildSettings.load_many(bot, guilds)
+        result = await load_many(bot, guilds)
         assert [s.guild_id for s in result.values()] == ["2", "1", "3"]
         assert list(result) == guilds
 
@@ -56,7 +57,7 @@ def test_second_integrity_error_propagates_without_third_try():
         )
         bot = types.SimpleNamespace(DbSession=failing)
         with pytest.raises(IntegrityError):
-            await GuildSettings.load_many(bot, [FakeGuild(7)])
+            await load_many(bot, [FakeGuild(7)])
         assert failing.attempts == 2
 
     with_db(test)
