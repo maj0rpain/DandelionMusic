@@ -336,14 +336,24 @@ class BrowseSession:
         undo = self._level_undo()
         descent = self._cursor.descend(entry)
         if not descent.changed_level:
-            return Move(False, descent.track, None, _nothing_to_undo)
+            return Move(
+                changed_level=False,
+                track=descent.track,
+                token=None,
+                undo=_nothing_to_undo,
+            )
         return self._entered_level(undo)
 
     def back(self) -> Move:
         """One level up; at the root, a move that changes nothing."""
         undo = self._level_undo()
         if not self._cursor.back():
-            return Move(False, None, None, _nothing_to_undo)
+            return Move(
+                changed_level=False,
+                track=None,
+                token=None,
+                undo=_nothing_to_undo,
+            )
         return self._entered_level(undo)
 
     def page_by(self, delta: int) -> Move:
@@ -352,7 +362,12 @@ class BrowseSession:
         stays drawn."""
         position = self._cursor.position()
         self._cursor.page_by(delta)
-        return Move(False, None, None, lambda: self._cursor.restore(position))
+        return Move(
+            changed_level=False,
+            track=None,
+            token=None,
+            undo=lambda: self._cursor.restore(position),
+        )
 
     def _level_undo(self) -> Callable[[], None]:
         """An undo back to the position and the drawn enrichment of
@@ -371,7 +386,12 @@ class BrowseSession:
         """The move onto the level the cursor has just entered, where
         the old level's enrichment is no longer drawn."""
         self._enrichment = None
-        return Move(True, None, self._cursor.level_revision, undo)
+        return Move(
+            changed_level=True,
+            track=None,
+            token=self._cursor.level_revision,
+            undo=undo,
+        )
 
     # -- the drawn enrichment --------------------------------------
 

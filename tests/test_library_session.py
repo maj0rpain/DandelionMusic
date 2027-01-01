@@ -95,7 +95,9 @@ class TestMoveOnTheSameLevel:
         s.page_by(1)
         before = s.position(), s.frame()
         move = s.back()
-        assert move[:3] == (False, None, None)
+        assert move.changed_level is False
+        assert move.track is None
+        assert move.token is None
         assert (s.position(), s.frame()) == before
         move.undo()
         assert (s.position(), s.frame()) == before
@@ -109,11 +111,9 @@ class TestMoveOnTheSameLevel:
         s.page_by(1)
         before = s.position(), s.frame()
         move = s.descend("Lucky.flac")
-        assert move[:3] == (
-            False,
-            ("Radiohead", "OK Computer", "Lucky.flac"),
-            None,
-        )
+        assert move.changed_level is False
+        assert move.track == ("Radiohead", "OK Computer", "Lucky.flac")
+        assert move.token is None
         assert (s.position(), s.frame()) == before
         move.undo()
         assert (s.position(), s.frame()) == before
@@ -121,7 +121,9 @@ class TestMoveOnTheSameLevel:
     def test_page_turn_reports_no_level_change(self):
         s, artist = entered_artist(page_size=1)
         move = s.page_by(1)
-        assert move[:3] == (False, None, None)
+        assert move.changed_level is False
+        assert move.track is None
+        assert move.token is None
         assert s.position().page == 1
         assert s.offer_enrichment(artist.token, URL) is True
 
@@ -129,7 +131,9 @@ class TestMoveOnTheSameLevel:
         s, _ = entered_artist(page_size=1)
         s.page_by(1)
         move = s.page_by(5)
-        assert move[:3] == (False, None, None)
+        assert move.changed_level is False
+        assert move.track is None
+        assert move.token is None
         assert s.position().page == 1
         move.undo()
         assert s.position().page == 1
