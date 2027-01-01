@@ -4,6 +4,7 @@ import socket
 import ipaddress
 import asyncio
 from enum import Enum, StrEnum, auto
+from functools import lru_cache
 from dataclasses import dataclass
 from traceback import print_exc
 from urllib.parse import urlparse
@@ -110,7 +111,10 @@ spotify_api = build_spotify_api(config.SPOTIFY_ID, config.SPOTIFY_SECRET)
 
 ExtractorT = Union[InfoExtractor, LazyLoadExtractor]
 EXTRACTORS = gen_extractor_classes()
+# how many URLs get_ie remembers the answer for, in each process
+EXTRACTOR_CACHE_SIZE = 1024
 YT_IE = next(ie for ie in EXTRACTORS if ie.IE_NAME == "youtube")
+YT_SEARCH_IE = next(ie for ie in EXTRACTORS if ie.IE_NAME == "youtube:search")
 # Modified version of
 # https://gist.github.com/gruber/249502#gistcomment-1328838
 url_regex = re.compile(
@@ -541,7 +545,11 @@ def get_urls(content: str) -> List[str]:
     return [m[0] for m in url_regex.findall(content)]
 
 
+@lru_cache(maxsize=EXTRACTOR_CACHE_SIZE)
 def get_ie(url: str) -> Optional[ExtractorT]:
+    """The first non-generic extractor that claims the URL, or None.
+    Both answers are remembered: EXTRACTORS never changes after import,
+    and an extractor's claim is taken to depend on the URL alone."""
     for ie in EXTRACTORS:
         if ie.suitable(url) and ie.IE_NAME != "generic":
             return ie

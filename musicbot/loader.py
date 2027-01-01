@@ -21,9 +21,10 @@ from musicbot.audiotags import nice_title, read_tags
 from musicbot.song import LoadResult, Song
 from musicbot.utils import wrap_stdio
 from musicbot.linkutils import (
+    YT_IE,
+    YT_SEARCH_IE,
     ExtractorT,
     SiteTypes,
-    get_ie,
     SpotifyTrack,
     SpotifyTracks,
     fetch_spotify,
@@ -188,9 +189,7 @@ class Preload(Enum):
     EXTRACTED = "extracted"
 
 
-def extract_info(url: str, ie: Optional[ExtractorT] = None) -> Optional[dict]:
-    if ie is None:
-        ie = get_ie(url)
+def extract_info(url: str, ie: ExtractorT) -> Optional[dict]:
     try:
         return _downloader.extract_info(url, False, ie.ie_key())
     except DownloadError:
@@ -217,7 +216,7 @@ def _search_youtube(title: str, count: int = 1) -> list[dict]:
     SONGINFO_ERROR when extraction failed, or SEARCH_NO_RESULTS when
     nothing was found."""
 
-    r = extract_info(f"ytsearch{count}:{title}")
+    r = extract_info(f"ytsearch{count}:{title}", YT_SEARCH_IE)
 
     if r is None:
         raise SongError(config.SONGINFO_ERROR)
@@ -306,7 +305,7 @@ def _search_track(query: str) -> dict:
     flat (a watch link, no stream), so it is extracted for the song's
     stream. Raises SongError with SONGINFO_ERROR when that fails."""
     hit = _search_youtube(query)[0]
-    data = extract_info(hit["url"])
+    data = extract_info(hit["url"], YT_IE)
     if data is None:
         raise SongError(config.SONGINFO_ERROR)
     return data

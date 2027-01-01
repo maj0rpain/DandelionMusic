@@ -149,11 +149,8 @@ def test_unresolvable_target_raises_songinfo_error(downloader, monkeypatch):
 def _search_returns(monkeypatch, hit_url):
     hit = {"_type": "url", "url": hit_url, "ie_key": "Youtube"}
     monkeypatch.setattr(loader, "_search_youtube", lambda q, c=1: [hit])
-    monkeypatch.setattr(
-        loader,
-        "get_ie",
-        lambda url: _FailingTarget if "failing" in url else _Target,
-    )
+    extractor = _FailingTarget if "failing" in hit_url else _Target
+    monkeypatch.setattr(loader, "YT_IE", extractor)
 
 
 def test_search_text_loads_the_hits_stream_and_watch_link(
@@ -191,6 +188,18 @@ def test_search_hit_that_fails_to_extract_raises_songinfo_error(
 ):
     _route_input_to(monkeypatch, loader.SiteTypes.NOT_URL)
     _search_returns(monkeypatch, "https://failing.test/x")
+
+    with pytest.raises(SongError) as info:
+        loader._load_song("some words")
+
+    assert info.value.args[0] == config.SONGINFO_ERROR
+
+
+def test_search_hit_youtube_does_not_claim_raises_songinfo_error(
+    downloader, monkeypatch
+):
+    _route_input_to(monkeypatch, loader.SiteTypes.NOT_URL)
+    _search_returns(monkeypatch, "https://unclaimed.test/x")
 
     with pytest.raises(SongError) as info:
         loader._load_song("some words")
