@@ -151,8 +151,12 @@ def _clock(monkeypatch, now=NOW):
     monkeypatch.setattr(loader, "_now", lambda: now)
 
 
+def _with_expire(expire):
+    return f"https://stream.invalid/a?expire={expire}"
+
+
 def _expiring_in(delta):
-    return f"https://stream.invalid/a?expire={int((NOW + delta).timestamp())}"
+    return _with_expire(int((NOW + delta).timestamp()))
 
 
 def _fresh_load(monkeypatch):
@@ -279,10 +283,6 @@ UNUSABLE_EXPIRES = [
     pytest.param(253402300800, id="one-second-past-year-9999"),
     pytest.param(-1767225600000, id="large-negative"),
 ]
-
-
-def _with_expire(expire):
-    return f"https://stream.invalid/a?expire={expire}"
 
 
 @pytest.mark.parametrize("make_song", [_custom, _song])
