@@ -25,4 +25,10 @@ RUN groupadd --gid 1000 app \
 
 USER app
 
+# The bot is the container's first process (PID 1), and SIGTERM, Docker's
+# default stop signal, is never delivered to it: it has no handler for it.
+# SIGINT is the signal whose handling runs the bot's shutdown, as Ctrl+C
+# does in a terminal.
+STOPSIGNAL SIGINT
+
 CMD ["python", "run.py"]
