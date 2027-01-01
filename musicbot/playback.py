@@ -46,10 +46,7 @@ class VoicePort(Protocol):
 
 
 class TimerPort(Protocol):
-    """The idle timer: started with a restart flag, and reporting
-    whether it has fired."""
-
-    triggered: bool
+    """The idle timer: started with a restart flag."""
 
     async def start(self, restart: bool = False) -> None:
         pass
@@ -429,7 +426,7 @@ class Playback:
         """Nothing is left to play: the next song to start is a fresh
         one, and the idle timer starts."""
         self._playing = False
-        if not self._timer.triggered and self._voice_client():
+        if self._voice_client():
             self._spawn(self.start_idle_timer(self._humans_present()))
 
     def _mark_ended_by_us(self):

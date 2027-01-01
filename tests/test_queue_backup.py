@@ -23,7 +23,12 @@ from musicbot.playlists import PlaylistRef, SavedEntry
 from musicbot.queue_backup import BackupUnreadable, QueueBackup
 from musicbot.settings import SavedPlaylist
 from musicbot.song import Song
-from helpers import REPO_ROOT, assert_logged_with_traceback, run
+from helpers import (
+    REPO_ROOT,
+    assert_logged_with_traceback,
+    fail_backup_writes,
+    run,
+)
 
 PAGE = "https://example.invalid/full"
 STREAM = "https://stream.invalid/full"
@@ -483,13 +488,6 @@ def _tmp_path(backup):
     return backup.path.with_name(backup.path.name + ".tmp")
 
 
-def _fail_replace(monkeypatch, error):
-    def failing(*args):
-        raise error
-
-    monkeypatch.setattr(os, "replace", failing)
-
-
 def test_a_successful_write_removes_the_legacy_pickle(backup):
     _plant_legacy(backup, Playlist())
 
@@ -512,7 +510,7 @@ def test_a_failed_write_leaves_the_legacy_pickle_loadable(
     backup, monkeypatch, save
 ):
     _plant_legacy(backup, _playlist())
-    _fail_replace(monkeypatch, OSError("disk full"))
+    fail_backup_writes(monkeypatch, OSError("disk full"))
 
     save(backup, Playlist())
 
@@ -526,7 +524,7 @@ def test_a_failed_write_keeps_the_previous_file_and_no_temp_file(
     backup, monkeypatch, save, error
 ):
     save(backup, _playlist())
-    _fail_replace(monkeypatch, error)
+    fail_backup_writes(monkeypatch, error)
 
     save(backup, Playlist())
 
@@ -538,7 +536,7 @@ def test_a_failed_write_keeps_the_previous_file_and_no_temp_file(
 def test_an_os_error_write_failure_logs_one_line(
     backup, monkeypatch, capsys, save
 ):
-    _fail_replace(monkeypatch, OSError("disk full"))
+    fail_backup_writes(monkeypatch, OSError("disk full"))
 
     save(backup, _playlist())
 

@@ -228,16 +228,13 @@ class Timer:
     def __init__(self, callback: Callable[[], Awaitable]):
         self._callback = callback
         self._task = None
-        self.triggered = False
 
     async def _job(self):
         task = asyncio.current_task()
         await asyncio.sleep(config.VC_TIMEOUT)
-        self.triggered = True
         try:
             await self._callback()
         finally:
-            self.triggered = False
             # start(restart=True) may have already replaced self._task
             # with a new job while this one was being cancelled; only
             # clear it if it's still ours to clear

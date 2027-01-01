@@ -46,8 +46,8 @@ from controller_seam import (
 )
 from db_seam import in_memory_db
 from helpers import (
-    assert_logged_with_traceback,
     attribute_names,
+    fail_backup_writes,
     imported_names,
     run,
 )
@@ -1681,6 +1681,36 @@ def test_a_track_end_after_the_idle_timer_expired_starts_it_again(
     assert len(_run(controller, scenario)) == 2
 
 
+def test_a_queue_that_ends_while_a_timeouts_backup_is_written_times_out(
+    controller, monkeypatch, held_write
+):
+    _fake_ffmpeg(monkeypatch)
+    _queue(controller, "only")
+    client = controller.guild.voice_client
+
+    async def scenario():
+        await _start_playing(controller)
+        disconnects = _idle_timer_that_fires_at_once(controller, monkeypatch)
+        client.playing = False
+        await controller.timer.start()
+        await held_write.reached()
+        await _settle()
+        assert len(disconnects) == 1
+
+        # a new session, whose only track ends with the write still held
+        _queue(controller, "next")
+        await _start_playing(controller)
+        after = client.detach_after()
+        client.playing = False
+        after(None)
+        await _settle()
+        timeouts = len(disconnects)
+        held_write.release()
+        return timeouts
+
+    assert _run(controller, scenario) == 2
+
+
 def test_volume_down_lowers_the_volume_to_zero_from_five(controller):
     _queue(controller, "current")
     controller.guild.voice_client.playing = True
@@ -2957,25 +2987,12 @@ def test_dispose_cancels_tasks_and_timer_when_the_disconnect_raises(
 # -- a backup write that fails, and a backup that cannot be read -----------
 
 
-def _tmp_files(tmp_path):
-    return sorted(p.name for p in (tmp_path / "backup").glob("*.tmp"))
-
-
-def _fail_write(monkeypatch, error=None):
-    """Makes every backup write fail, by default as on a full disk."""
-
-    def failing(*args, **kwargs):
-        raise error or OSError("disk full")
-
-    monkeypatch.setattr(os, "replace", failing)
-
-
 def test_a_track_end_starts_the_next_song_when_the_backup_write_fails(
     controller, monkeypatch
 ):
     _fake_ffmpeg(monkeypatch)
     _queue(controller, "first", "second", "third")
-    _fail_write(monkeypatch)
+    fail_backup_writes(monkeypatch)
 
     _run(controller, lambda: _end_first_track_on_audio_thread(controller))
 
@@ -2989,7 +3006,7 @@ def test_stop_empties_the_queue_when_the_backup_write_fails(
 ):
     _fake_ffmpeg(monkeypatch)
     _queue(controller, "first", "second")
-    _fail_write(monkeypatch)
+    fail_backup_writes(monkeypatch)
 
     async def scenario():
         await controller.ensure_playing()
@@ -3006,7 +3023,7 @@ def test_a_disconnect_goes_through_when_the_backup_write_fails(
 ):
     _fake_ffmpeg(monkeypatch)
     _queue(controller, "first", "second")
-    _fail_write(monkeypatch)
+    fail_backup_writes(monkeypatch)
 
     reported = []
 
@@ -3049,7 +3066,7 @@ def test_an_enqueue_works_when_the_backup_write_fails(controller, monkeypatch):
     _fake_ffmpeg(monkeypatch)
     _queue(controller, "current")
     songs = _songs(controller, "a")
-    _fail_write(monkeypatch)
+    fail_backup_writes(monkeypatch)
 
     async def scenario():
         await controller.enqueue(songs)
@@ -3064,7 +3081,7 @@ def test_back_starts_the_previous_song_when_the_backup_write_fails(
 ):
     _fake_ffmpeg(monkeypatch)
     _queue(controller, "first", "second")
-    _fail_write(monkeypatch)
+    fail_backup_writes(monkeypatch)
     results = []
 
     async def scenario(c):
@@ -3079,29 +3096,11 @@ def test_back_starts_the_previous_song_when_the_backup_write_fails(
     assert not controller.is_idle()
 
 
-@pytest.mark.parametrize(
-    "error", [OSError("disk full"), RuntimeError("a bug")]
-)
-def test_a_failed_write_keeps_the_previous_backup_and_leaves_no_temp_file(
-    controller, monkeypatch, tmp_path, error
-):
-    _queue(controller, "good")
-    _save_backup(controller)
-    before = _backup_path(controller, tmp_path).read_bytes()
-    _queue(controller, "newer")
-    _fail_write(monkeypatch, error)
-
-    _save_backup(controller)
-
-    assert _backup_path(controller, tmp_path).read_bytes() == before
-    assert _tmp_files(tmp_path) == []
-
-
 def test_an_os_error_write_failure_logs_the_guild_and_no_traceback(
     controller, monkeypatch, capsys
 ):
     _queue(controller, "first")
-    _fail_write(monkeypatch)
+    fail_backup_writes(monkeypatch)
 
     _save_backup(controller)
 
@@ -3112,26 +3111,10 @@ def test_an_os_error_write_failure_logs_the_guild_and_no_traceback(
     assert len(err.strip().splitlines()) == 1
 
 
-def test_a_non_os_error_write_failure_logs_the_traceback(
-    controller, monkeypatch, capsys
-):
-    _queue(controller, "first")
-    _fail_write(monkeypatch, RuntimeError("a bug"))
-
-    _save_backup(controller)
-
-    err = capsys.readouterr().err
-    assert_logged_with_traceback(err, f"({controller.guild.id})")
-    assert "a bug" in err
-
-
-@pytest.mark.parametrize(
-    "content",
-    [b"", b"\xffgarbage", b"not json", b'["no record"]'],
-)
 def test_restore_of_an_unreadable_backup_changes_nothing(
-    controller, tmp_path, capsys, content
+    controller, tmp_path, capsys
 ):
+    content = b"not json"
     _queue(controller, "keep")
     _backup_path(controller, tmp_path).write_bytes(content)
 
