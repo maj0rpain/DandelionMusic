@@ -1,6 +1,4 @@
-import json
 import os
-import subprocess
 import sys
 import asyncio
 from itertools import islice
@@ -21,9 +19,9 @@ import discord
 from config import config
 
 from musicbot import library, loader, playlists, utils
+from musicbot.audio_source import open_source
 from musicbot.outcome import BatchReport, EnqueueOutcome, OutcomeKind
 from musicbot.song import Song
-from musicbot.linkutils import ALLOWED_REMOTE_SCHEMES, SiteTypes
 from musicbot.message_link import CheckedTrack
 from musicbot.panel_snapshot import PanelSnapshot
 from musicbot.playback import Playback, PlaybackState
@@ -34,96 +32,6 @@ import pickle
 from enum import Enum, auto
 
 _T = TypeVar("_T")
-
-
-def _start_download(download_info: dict):
-    """Starts the yt-dlp process that downloads a song's chosen format
-    to its stdout, given `download_info` as JSON on its stdin (no second
-    extraction). Its stderr is the bot's, quiet but for warnings and
-    errors. A write that fails because yt-dlp already exited is
-    swallowed: its stdout then ends empty and the track produces no
-    audio."""
-    process = subprocess.Popen(
-        [
-            sys.executable,
-            "-m",
-            "yt_dlp",
-            "--quiet",
-            "--no-progress",
-            "--load-info-json",
-            "-",
-            "-o",
-            "-",
-        ],
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-    )
-    try:
-        process.stdin.write(json.dumps(download_info).encode())
-        process.stdin.close()
-    except OSError:
-        pass
-    return process
-
-
-def _piped_ffmpeg(stdin, **kwargs):
-    """A `discord.FFmpegPCMAudio` (looked up now, so a test's fake is
-    used) reading `-` from `stdin` - the download's stdout - as its
-    process's own stdin. discord.py's pipe=True would copy it through a
-    writer thread instead, which races the source's cleanup on a skip
-    or stop (it writes to, then terminates, a process cleanup has
-    already cleared) - so this overrides discord.py's private
-    `_spawn_process` hook to hand ffmpeg the stdin directly."""
-
-    class _ReadingStdin(discord.FFmpegPCMAudio):
-        def _spawn_process(self, args, **subprocess_kwargs):
-            subprocess_kwargs["stdin"] = stdin
-            return super()._spawn_process(args, **subprocess_kwargs)
-
-    return _ReadingStdin("-", **kwargs)
-
-
-def _kill_download(process) -> None:
-    try:
-        process.kill()
-    except OSError:
-        pass
-    process.wait()
-
-
-class _PipedSource(discord.AudioSource):
-    """The audio source of a piped song: forwards `read()`, `is_opus()`
-    and every other attribute read and write (`volume`) to the ffmpeg
-    source it wraps, and on `cleanup()` also kills and reaps the yt-dlp
-    process feeding it, so none outlives its track."""
-
-    _OWN = ("_wrapped", "_process")
-
-    def __init__(self, wrapped, process):
-        object.__setattr__(self, "_wrapped", wrapped)
-        object.__setattr__(self, "_process", process)
-
-    def read(self):
-        return self._wrapped.read()
-
-    def is_opus(self):
-        return self._wrapped.is_opus()
-
-    def cleanup(self):
-        try:
-            self._wrapped.cleanup()
-        finally:
-            if self._process is not None:
-                _kill_download(self._process)
-
-    def __getattr__(self, name):
-        return getattr(self._wrapped, name)
-
-    def __setattr__(self, name, value):
-        if name in self._OWN:
-            object.__setattr__(self, name, value)
-        else:
-            setattr(self._wrapped, name, value)
 
 
 # avoiding circular import
@@ -172,7 +80,9 @@ class AudioController(object):
         self.playback = Playback(
             voice_client=lambda: self.guild.voice_client,
             preload=self._preload,
-            make_source=self._make_source,
+            make_source=lambda song: open_source(
+                song, self.volume, self._log_label
+            ),
             next_track=lambda forced: self.playlist.next(forced),
             drop_failed=lambda: self.playlist.drop_head(),
             clear_queue=self._clear_queue,
@@ -247,75 +157,6 @@ class AudioController(object):
         self.playlist.loop = LoopMode.OFF
         self.playlist.clear()
         self.playlist.next()
-
-    def _make_source(self, song: Song):
-        if song.piped:
-            return self._make_piped_source(song)
-        if song.host == SiteTypes.LOCAL_LIBRARY:
-            before_options = "-protocol_whitelist file"
-        else:
-            # No ffmpeg http option caps or forbids redirects (ffmpeg 8.0),
-            # so the loader resolves a custom link's redirects, checking
-            # each hop, and hands ffmpeg the final URL. Accepted residual:
-            # a server may still redirect ffmpeg's own later request
-            # differently from the check (time-of-check/time-of-use), and
-            # the host rule is text-only (no DNS lookup). Transitional
-            # residual (#1406): a custom song restored from a playlist
-            # backup written before this change keeps the typed URL as its
-            # stream URL, and plays it unchecked only while loader.preload
-            # still counts it current: its expire= is beyond
-            # EXPIRY_MARGIN or, with no expire=, its extraction stamp is
-            # younger than UNKNOWN_EXPIRY_MAX_AGE. After that, preload
-            # re-loads it through the checked redirect follower.
-            protocols = ",".join(
-                (*ALLOWED_REMOTE_SCHEMES, "tcp", "tls", "crypto")
-            )
-            before_options = (
-                f"-protocol_whitelist {protocols} "
-                "-reconnect 1 -reconnect_streamed 1 -reconnect_delay_max 5"
-            )
-        return discord.PCMVolumeTransformer(
-            discord.FFmpegPCMAudio(
-                song.url,
-                before_options=before_options,
-                options="-loglevel error",
-                stderr=sys.stderr,
-            ),
-            float(self.volume) / 100.0,
-        )
-
-    def _make_piped_source(self, song: Song):
-        """A piped song: a yt-dlp process downloads the stream and
-        ffmpeg reads it on stdin, as YouTube refuses ffmpeg's own
-        request. yt-dlp retries itself, so no -reconnect options."""
-        process = None
-        if song.download_info is None:
-            print(
-                f"{self._log_label}: no download info for"
-                f" {song.display_name!r}; it will play no audio",
-                file=sys.stderr,
-            )
-            stdin = subprocess.DEVNULL
-        else:
-            process = _start_download(song.download_info)
-            stdin = process.stdout
-        try:
-            ffmpeg = _piped_ffmpeg(
-                stdin,
-                # ffmpeg reads `-` through its fd protocol (pipe before
-                # ffmpeg 8), so both are whitelisted and nothing else
-                before_options="-protocol_whitelist pipe,fd",
-                options="-loglevel error",
-                stderr=sys.stderr,
-            )
-        except BaseException:
-            if process is not None:
-                _kill_download(process)
-            raise
-        return discord.PCMVolumeTransformer(
-            _PipedSource(ffmpeg, process),
-            float(self.volume) / 100.0,
-        )
 
     def load_pickle_playlist(self):
         if self.pickle_file.exists():
