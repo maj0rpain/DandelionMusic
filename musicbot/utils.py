@@ -1,45 +1,20 @@
 from __future__ import annotations
-import os
-import sys
 import asyncio
 import discord
-from typing import (
-    TYPE_CHECKING,
-    Awaitable,
-    Callable,
-    Iterable,
-    Optional,
-    Union,
-    List,
-)
+from typing import TYPE_CHECKING
 
-from discord import (
-    utils,
-    Emoji,
-    Embed,
-)
 from discord.ext.commands import CommandError, NotOwner
 
 from config import config
-from musicbot.song import Song
-from musicbot.linkutils import SiteTypes, bare_url
 
 # avoiding circular import
 if TYPE_CHECKING:
-    from musicbot.bot import Context, MusicBot
+    from musicbot.bot import Context
     from musicbot.settings import GuildSettings
     from musicbot.audiocontroller import AudioController
 
 
 VC_CONNECT_TIMEOUT = 10
-
-ASSETS_PATH = os.path.join(
-    os.path.dirname(os.path.abspath(sys.argv[0] or "dummy")), "assets"
-)
-
-
-def asset(name: str) -> str:
-    return os.path.join(ASSETS_PATH, name)
 
 
 class CheckError(CommandError):
@@ -165,98 +140,3 @@ async def connect_to(guild: discord.Guild, channel: discord.VoiceChannel):
         await asyncio.sleep(1)
     else:
         await channel.connect(reconnect=True, timeout=VC_CONNECT_TIMEOUT)
-
-
-def get_emoji(bot: MusicBot, string: str) -> Optional[Union[str, Emoji]]:
-    if string.isdecimal():
-        return utils.get(bot.emojis, id=int(string))
-    return string
-
-
-def songs_embed(title: str, songs: Iterable[Song]) -> Embed:
-    embed = Embed(
-        title=title,
-        color=config.EMBED_COLOR,
-    )
-
-    for counter, song in enumerate(songs, start=1):
-        song_title = song.title or bare_url(song.webpage_url)
-        # file:// isn't a scheme Discord renders as a clickable link -
-        # show plain title text instead of a dead-looking markdown
-        # link (matches Song.format_output()'s handling of this).
-        value = (
-            song_title
-            if song.host == SiteTypes.LOCAL_LIBRARY
-            else "[{}]({})".format(song_title, song.webpage_url)
-        )
-        embed.add_field(
-            name=f"{counter}.",
-            value=value,
-            inline=False,
-        )
-
-    return embed
-
-
-def chunks(lst: list, n: int) -> List[list]:
-    """Yield successive n-sized chunks from lst."""
-    for i in range(0, len(lst), n):
-        yield lst[i : i + n]
-
-
-class Timer:
-    def __init__(self, callback: Callable[[], Awaitable]):
-        self._callback = callback
-        self._task = None
-        self.triggered = False
-
-    async def _job(self):
-        task = asyncio.current_task()
-        await asyncio.sleep(config.VC_TIMEOUT)
-        self.triggered = True
-        try:
-            await self._callback()
-        finally:
-            self.triggered = False
-            # start(restart=True) may have already replaced self._task
-            # with a new job while this one was being cancelled; only
-            # clear it if it's still ours to clear
-            if self._task is task:
-                self._task = None
-
-    # we need event loop here
-    async def start(self, restart=False):
-        if self._task:
-            if restart:
-                self._task.cancel()
-            else:
-                return
-        self._task = asyncio.create_task(self._job())
-
-    def cancel(self):
-        """Drop the pending timeout.
-
-        Never cancels the task it is running inside. The inactivity
-        path is _job -> timeout_handler() -> udisconnect(), and
-        udisconnect() cancels this timer partway through its teardown -
-        so self._task is the *current* task there. Cancelling it raised
-        CancelledError at udisconnect()'s next await, which is inside
-        the disconnect announcement, and `except Exception` does not
-        catch it (CancelledError is a BaseException since 3.8) - so
-        voice_client.disconnect() never ran and the bot stayed sitting
-        in the channel after every inactivity timeout. By that point
-        the timer has already fired and there is nothing pending to
-        cancel; only clearing the reference matters."""
-        # current_task() before dropping the reference, and tolerant
-        # of there being no running loop: it raises RuntimeError off
-        # the loop, which would otherwise clear self._task while
-        # leaving the real task alive and still due to fire. No caller
-        # does that today: discord.py's audio thread only hops to the
-        # loop, and skip() and add_task() are loop-only.
-        try:
-            current = asyncio.current_task()
-        except RuntimeError:
-            current = None
-        task, self._task = self._task, None
-        if task is not None and task is not current:
-            task.cancel()

@@ -220,6 +220,25 @@ print(json.dumps({"raised": raised}))
 """
 
 
+ASSET_PROBE = """
+import json
+import sys
+
+sys.argv[0] = {argv0!r}
+
+import musicbot
+
+already_imported = "musicbot.audiocontroller" in sys.modules
+
+from musicbot.audiocontroller import asset
+
+print(json.dumps({{
+    "controller_already_imported": already_imported,
+    "asset": asset("disconnect.mp3"),
+}}))
+"""
+
+
 # Run first in every probe, before anything imports config: config.config
 # does `from dotenv import find_dotenv`, so the stub must already be on
 # dotenv when it does. At module level, so a spawn worker re-importing
@@ -343,6 +362,23 @@ def test_entrypoint_probes_dependencies_on_wrapped_streams_before_running(
     assert entrypoint["dependency_probes_before_run"] == [
         {"stdout": True, "stderr": True}
     ]
+
+
+@pytest.mark.parametrize(
+    "argv0",
+    ["-m", str(REPO_ROOT / "musicbot" / "__main__.py")],
+    ids=["-m", "__main__.py"],
+)
+def test_the_asset_path_is_the_repository_file_whatever_argv0_is(
+    tmp_path, argv0
+):
+    observed = _observed(
+        _run_in_fresh_interpreter(tmp_path, ASSET_PROBE.format(argv0=argv0))
+    )
+    assert observed["controller_already_imported"] is False
+    disconnect_sound = REPO_ROOT / "assets" / "disconnect.mp3"
+    assert disconnect_sound.is_file()
+    assert Path(observed["asset"]) == disconnect_sound
 
 
 def test_music_bot_can_be_built_with_no_current_event_loop(tmp_path):

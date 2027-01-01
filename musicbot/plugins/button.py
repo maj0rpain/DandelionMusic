@@ -4,6 +4,7 @@ from musicbot import admission, linkutils, loader, utils
 from musicbot.message_link import gate_or_refuse
 from musicbot.bot import MusicBot
 from musicbot.outcome import send_outcome
+from musicbot.settings import get_emoji
 
 SUPPORTED_SITES = (
     linkutils.SiteTypes.SPOTIFY,
@@ -40,7 +41,7 @@ class Button(commands.Cog):
         if not button:
             return
 
-        emoji = utils.get_emoji(self.bot, button)
+        emoji = get_emoji(self.bot, button)
         if not emoji:
             return
 

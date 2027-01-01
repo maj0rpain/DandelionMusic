@@ -155,6 +155,29 @@ def test_show_lists_an_untitled_entry_by_its_url(monkeypatch):
     assert "[u](u)" in shown[0].fields[0].value
 
 
+def test_show_pages_26_entries_by_25_with_the_numbering_carried_on(
+    monkeypatch,
+):
+    async def get(session_factory, ref):
+        entries = [playlists.PlaylistEntry(f"u{n}", None) for n in range(26)]
+        return playlists.PlaylistContents(ref, entries)
+
+    sent_views = []
+
+    async def send(embed, view):
+        sent_views.append(view)
+
+    monkeypatch.setattr(playlists, "get", get)
+    ctx, _ = command_ctx()
+    ctx.send = send
+
+    run(Music._playlist_show.callback(Music(None), ctx, "p"))
+
+    (view,) = sent_views
+    numbers = [[field.name for field in page.fields] for page in view.pages]
+    assert numbers == [[str(n) for n in range(1, 26)], ["26"]]
+
+
 def test_the_music_cog_imports_nothing_from_the_settings_module():
     assert not {
         name

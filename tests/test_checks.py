@@ -22,7 +22,6 @@ from musicbot.commands.music import Music, SearchView, SongButton
 from musicbot import admission
 from musicbot.utils import (
     CheckError,
-    chunks,
     dj_check,
     get_audiocontroller,
     get_settings,
@@ -132,17 +131,6 @@ def test_owner_check(monkeypatch, extra_owners, author_id, is_owner, allowed):
     else:
         with pytest.raises(NotOwner, match="You do not own this bot."):
             run(owner_check(ctx))
-
-
-class TestChunks:
-    def test_splits_evenly(self):
-        assert list(chunks([1, 2, 3, 4], 2)) == [[1, 2], [3, 4]]
-
-    def test_keeps_a_short_final_chunk(self):
-        assert list(chunks([1, 2, 3], 2)) == [[1, 2], [3]]
-
-    def test_empty(self):
-        assert list(chunks([], 5)) == []
 
 
 # --- voice -----------------------------------------------------------

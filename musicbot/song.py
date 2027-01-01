@@ -1,18 +1,20 @@
 from __future__ import annotations
 import datetime
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, List, Optional, Union
+from typing import TYPE_CHECKING, Iterable, List, Optional, Union
 
 import discord
+from discord import Embed
 
 from config import config
 from musicbot.duration import whole_seconds
-from musicbot.linkutils import SiteTypes
+from musicbot.linkutils import SiteTypes, bare_url
 from musicbot.truncation import Truncation
 
 if TYPE_CHECKING:
-    # type-only: song -> playlists -> settings -> utils -> song is an
-    # import cycle, so an unconditional import fails at import time
+    # type-only: only annotations use the name, and a runtime import
+    # would load the settings module and its database libraries wherever
+    # a song is used, the loader's workers included
     from musicbot.playlists import SavedEntry
 
 
@@ -124,6 +126,31 @@ class Song:
         for k, v in data.items():
             if hasattr(self, k) and v:
                 setattr(self, k, v)
+
+
+def songs_embed(title: str, songs: Iterable[Song]) -> Embed:
+    embed = Embed(
+        title=title,
+        color=config.EMBED_COLOR,
+    )
+
+    for counter, song in enumerate(songs, start=1):
+        song_title = song.title or bare_url(song.webpage_url)
+        # file:// isn't a scheme Discord renders as a clickable link -
+        # show plain title text instead of a dead-looking markdown
+        # link (matches Song.format_output()'s handling of this).
+        value = (
+            song_title
+            if song.host == SiteTypes.LOCAL_LIBRARY
+            else "[{}]({})".format(song_title, song.webpage_url)
+        )
+        embed.add_field(
+            name=f"{counter}.",
+            value=value,
+            inline=False,
+        )
+
+    return embed
 
 
 @dataclass

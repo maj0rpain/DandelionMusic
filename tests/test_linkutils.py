@@ -1,4 +1,4 @@
-from musicbot import linkutils, utils
+from musicbot import linkutils, song
 from helpers import imported_names
 
 
@@ -16,6 +16,6 @@ def test_bare_url_of_a_non_url_is_unchanged():
     assert linkutils.bare_url("not a url") == "not a url"
 
 
-def test_utils_takes_bare_url_from_linkutils():
-    assert utils.bare_url.__module__ == "musicbot.linkutils"
-    assert "musicbot.linkutils.bare_url" in imported_names(utils)
+def test_song_takes_bare_url_from_linkutils():
+    assert song.bare_url.__module__ == "musicbot.linkutils"
+    assert "musicbot.linkutils.bare_url" in imported_names(song)

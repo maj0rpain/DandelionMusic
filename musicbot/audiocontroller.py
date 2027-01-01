@@ -7,6 +7,7 @@ from itertools import islice
 from traceback import print_exc
 from typing import (
     TYPE_CHECKING,
+    Awaitable,
     Callable,
     Coroutine,
     Iterable,
@@ -28,12 +29,80 @@ from musicbot.message_link import CheckedTrack
 from musicbot.panel_snapshot import PanelSnapshot
 from musicbot.playback import Playback, PlaybackState
 from musicbot.playlist import Playlist, LoopMode, LoopState
-from musicbot.utils import asset
 from pathlib import Path
 import pickle
 from enum import Enum, auto
 
 _T = TypeVar("_T")
+
+# beside the musicbot package. Not from sys.argv[0]: under
+# `python -m musicbot` that is musicbot/__main__.py by the time this
+# module is imported
+ASSETS_PATH = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "assets"
+)
+
+
+def asset(name: str) -> str:
+    return os.path.join(ASSETS_PATH, name)
+
+
+class Timer:
+    def __init__(self, callback: Callable[[], Awaitable]):
+        self._callback = callback
+        self._task = None
+        self.triggered = False
+
+    async def _job(self):
+        task = asyncio.current_task()
+        await asyncio.sleep(config.VC_TIMEOUT)
+        self.triggered = True
+        try:
+            await self._callback()
+        finally:
+            self.triggered = False
+            # start(restart=True) may have already replaced self._task
+            # with a new job while this one was being cancelled; only
+            # clear it if it's still ours to clear
+            if self._task is task:
+                self._task = None
+
+    # we need event loop here
+    async def start(self, restart=False):
+        if self._task:
+            if restart:
+                self._task.cancel()
+            else:
+                return
+        self._task = asyncio.create_task(self._job())
+
+    def cancel(self):
+        """Drop the pending timeout.
+
+        Never cancels the task it is running inside. The inactivity
+        path is _job -> timeout_handler() -> udisconnect(), and
+        udisconnect() cancels this timer partway through its teardown -
+        so self._task is the *current* task there. Cancelling it raised
+        CancelledError at udisconnect()'s next await, which is inside
+        the disconnect announcement, and `except Exception` does not
+        catch it (CancelledError is a BaseException since 3.8) - so
+        voice_client.disconnect() never ran and the bot stayed sitting
+        in the channel after every inactivity timeout. By that point
+        the timer has already fired and there is nothing pending to
+        cancel; only clearing the reference matters."""
+        # current_task() before dropping the reference, and tolerant
+        # of there being no running loop: it raises RuntimeError off
+        # the loop, which would otherwise clear self._task while
+        # leaving the real task alive and still due to fire. No caller
+        # does that today: discord.py's audio thread only hops to the
+        # loop, and skip() and add_task() are loop-only.
+        try:
+            current = asyncio.current_task()
+        except RuntimeError:
+            current = None
+        task, self._task = self._task, None
+        if task is not None and task is not current:
+            task.cancel()
 
 
 def _start_download(download_info: dict):
@@ -167,7 +236,7 @@ class AudioController(object):
         sett = bot.sessions.settings(guild)
         self._volume: int = sett.default_volume
 
-        self.timer = utils.Timer(self.timeout_handler)
+        self.timer = Timer(self.timeout_handler)
 
         self.playback = Playback(
             voice_client=lambda: self.guild.voice_client,

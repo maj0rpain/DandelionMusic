@@ -1,4 +1,5 @@
 from __future__ import annotations
+from itertools import batched
 from typing import List, Optional, Literal
 
 import discord
@@ -9,9 +10,9 @@ from config import config
 from musicbot import admission, utils, loader, playlists
 from musicbot.outcome import BatchReport, send_outcome
 from musicbot.player_panel import send_song_info
-from musicbot.song import Song
+from musicbot.song import Song, songs_embed
 from musicbot.bot import MusicBot, Context
-from musicbot.utils import dj_check, chunks, joining_command
+from musicbot.utils import dj_check, joining_command
 from musicbot.audiocontroller import (
     AudioController,
     RestoreResult,
@@ -255,7 +256,7 @@ class Music(commands.Cog):
             view.add_item(SongButton(self, i, song.webpage_url))
 
         view.message = await ctx.send(
-            embed=utils.songs_embed(config.SEARCH_EMBED_TITLE, songs),
+            embed=songs_embed(config.SEARCH_EMBED_TITLE, songs),
             view=view,
         )
 
@@ -626,7 +627,7 @@ class Music(commands.Cog):
             return
         pages = []
         i = 1
-        for part in chunks(contents.entries, 25):
+        for part in batched(contents.entries, 25):
             embed = Embed(title=contents.ref.name)
             for song in part:
                 url = song.url

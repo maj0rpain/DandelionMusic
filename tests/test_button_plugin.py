@@ -1,5 +1,6 @@
 """Which links the reaction-button plugin offers a button for."""
 
+import asyncio
 from types import SimpleNamespace
 
 import pytest
@@ -279,3 +280,43 @@ def test_an_unresolved_command_channel_directs_the_panel_nowhere():
     effects = react({A: SILENT_OUTCOME}, command_channel=2, resolves=False)
 
     assert effects.directed == []
+
+
+CUSTOM_EMOJI = SimpleNamespace(id=123456789012345678, name="play")
+
+
+@pytest.mark.parametrize(
+    "stored, reaction",
+    [
+        ("\N{MUSICAL NOTE}", "\N{MUSICAL NOTE}"),
+        (str(CUSTOM_EMOJI.id), CUSTOM_EMOJI),
+    ],
+    ids=["plain", "custom"],
+)
+def test_a_message_with_a_supported_link_gets_the_button_emoji(
+    stored, reaction
+):
+    guild = VoiceGuild()
+    bot = make_bot(settings={guild: admission_settings(button_emote=stored)})
+    bot.user = SimpleNamespace(id=1)
+    bot.emojis = [SimpleNamespace(id=1, name="other"), CUSTOM_EMOJI]
+    reactions = []
+
+    async def add_reaction(emoji):
+        reactions.append(emoji)
+
+    message = SimpleNamespace(
+        guild=guild,
+        author=SimpleNamespace(id=5),
+        content=f"listen to {YOUTUBE}",
+        add_reaction=add_reaction,
+    )
+
+    async def post():
+        bot.absolutely_ready = asyncio.get_running_loop().create_future()
+        bot.absolutely_ready.set_result(True)
+        await Button(bot).on_message(message)
+
+    run(post())
+
+    assert reactions == [reaction]

@@ -315,9 +315,7 @@ def search_results(monkeypatch):
         return songs
 
     monkeypatch.setattr(music, "search_youtube", search_youtube)
-    monkeypatch.setattr(
-        music.utils, "songs_embed", lambda title, songs: "embed"
-    )
+    monkeypatch.setattr(music, "songs_embed", lambda title, songs: "embed")
 
 
 def test_search_sends_its_results_without_joining(monkeypatch):

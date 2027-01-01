@@ -11,7 +11,7 @@ import asyncio
 import pytest
 
 from config import config
-from musicbot.utils import Timer
+from musicbot.audiocontroller import Timer
 from helpers import run
 
 
