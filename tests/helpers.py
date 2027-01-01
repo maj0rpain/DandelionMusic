@@ -11,8 +11,8 @@ import re
 from collections.abc import Mapping
 from pathlib import Path
 
-from musicbot.linkutils import SiteTypes
 from musicbot.song import Song
+from musicbot.urltext import SiteTypes
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 COOKIES_HEADING = "Custom Cookies"

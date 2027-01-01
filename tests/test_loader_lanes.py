@@ -18,8 +18,8 @@ from concurrent.futures.process import BrokenProcessPool
 from pathlib import Path
 
 from musicbot import loader
-from musicbot.linkutils import SiteTypes
 from musicbot.song import Song
+from musicbot.urltext import SiteTypes
 
 FLAG = Path(os.getcwd()) / "flag"
 STARTED = Path(os.getcwd()) / "started"
