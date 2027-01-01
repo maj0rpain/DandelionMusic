@@ -6,7 +6,12 @@ Synchronous throughout, like the cursor's tests.
 from musicbot import library, library_browse, library_session
 from musicbot.library_metadata import ArtInfo, Enrichment
 from musicbot.library_session import BrowseSession, stat_fields
-from helpers import imported_names, imported_roots, type_checking_imports
+from helpers import (
+    imported_names,
+    imported_roots,
+    type_checking_imports,
+    utf16_units,
+)
 from library_fakes import external_stats, library_song
 
 INDEX = {
@@ -295,7 +300,7 @@ class TestTrimAndFormat:
         s = session({name: {"Album": [library_song("S")]}})
         s.descend(name)
         title = s.frame().title
-        assert len(title.encode("utf-16-le")) // 2 <= 256
+        assert utf16_units(title) <= 256
         assert title.endswith("…")
 
     def test_footer_breadcrumb_is_not_trimmed(self):
