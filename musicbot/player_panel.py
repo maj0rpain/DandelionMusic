@@ -244,9 +244,10 @@ class PlayerPanel:
 
     def _forget(self) -> None:
         """Lets go of the player message and stops the view drawn on
-        it, the one place a drawn view's life ends: stopping removes its
-        buttons from discord.py's view store, which an edit with no view
-        does not."""
+        it, the one place the held view's life ends (`_swap_view` stops
+        a late redraw's view, which was never held): stopping removes
+        its buttons from discord.py's view store, which an edit with no
+        view does not."""
         held = self._held
         self._held = None
         if held is not None and held.view is not None:
