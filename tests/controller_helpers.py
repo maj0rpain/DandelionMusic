@@ -1,7 +1,9 @@
 """Controller helpers the controller test modules share.
 
 Built for tests that go through the `controller` fixture
-(tests/conftest.py, on tests/controller_seam.py).
+(tests/conftest.py, on tests/controller_seam.py). The ffmpeg and
+download fakes (`_fake_ffmpeg`, `_recording_downloads`) also serve tests
+with no controller.
 """
 
 import asyncio
