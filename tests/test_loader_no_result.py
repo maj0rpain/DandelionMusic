@@ -52,7 +52,7 @@ def test_empty_search_is_search_no_results(monkeypatch):
     "message", [config.SEARCH_NO_RESULTS, config.SONGINFO_ERROR]
 )
 def test_spotify_track_whose_search_raises_is_songinfo_error(
-    monkeypatch, message
+    monkeypatch, worker_loop, message
 ):
     class FakeApi:
         def track(self, code):
