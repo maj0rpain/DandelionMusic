@@ -399,8 +399,7 @@ def test_reset_command_replaces_the_controller_and_keeps_settings():
 
     assert refusal is None
     assert old.disposed
-    # once, through dispose(): a second udisconnect() would back the
-    # already-cleared queue up over the one d!restore reloads
+    # once, through dispose(): a second udisconnect() would be redundant
     assert old.disconnects == ["reset command"]
     assert sessions.controller(guild) is not old
     assert sessions.settings(guild) is settings
