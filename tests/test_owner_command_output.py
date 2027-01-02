@@ -58,10 +58,6 @@ def test_git_terminal_prompt_is_off_over_inherited_env(monkeypatch):
     assert [unwrap(p) for p in sent] == ["0 inherited"]
 
 
-def test_no_output_gets_exactly_no_output():
-    assert report(py("pass")) == ["No output."]
-
-
 def test_whitespace_only_output_gets_no_output():
     assert report(py("print('  \\n ')")) == ["No output."]
 

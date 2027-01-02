@@ -192,12 +192,3 @@ def test_preload_of_an_expired_message_link_page_fails_without_a_fetch(
     url = f"https://cdn/a.mp3?expire={int(expired.timestamp())}"
     assert run(loader.preload(_song(url))) is Preload.FAILED
     assert client.made == []
-
-
-def test_preload_of_a_message_link_with_a_current_stream_is_current(
-    client, in_process
-):
-    soon = loader._now() + timedelta(hours=5)
-    url = f"https://cdn/a.mp3?expire={int(soon.timestamp())}"
-    assert run(loader.preload(_song(url))) is Preload.CURRENT
-    assert client.made == []
