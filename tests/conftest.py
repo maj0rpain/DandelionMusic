@@ -178,13 +178,13 @@ def stub_loader(controller_and_stub):
 
 
 @pytest.fixture
-def worker_loop(monkeypatch):
-    from musicbot import loader
+def worker_loop():
+    """A started worker context, closed afterwards."""
+    from musicbot import worker_context
 
-    loop = asyncio.new_event_loop()
-    monkeypatch.setattr(loader, "_loop", loop)
-    yield loop
-    loop.close()
+    worker_context.start()
+    yield
+    worker_context.close()
 
 
 class StubbedSleep:

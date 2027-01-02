@@ -1,8 +1,8 @@
 """Importing musicbot changes no process-global state; the loader's
 process-wide setup happens only through its explicit init()/shutdown().
 
-The checks read their values from three probes, each run in its own
-fresh interpreter, so modules a previous test imported - and state a
+The checks read their values from five probes, each run in fresh
+interpreters of its own, so modules a previous test imported - and state a
 previous test set up - cannot hide what a bare import does.
 """
 
@@ -20,6 +20,7 @@ from config.config import ENV_ALIASES, Config
 from helpers import REPO_ROOT
 
 IMPORT_PROBE = """
+import asyncio
 import atexit
 import json
 import multiprocessing
@@ -38,6 +39,18 @@ import yt_dlp
 stdout, stderr = sys.stdout, sys.stderr
 baseline_callbacks = atexit._ncallbacks()
 
+loops_constructed = 0
+construct_loop = asyncio.BaseEventLoop.__init__
+
+
+def count_and_construct_loop(self, *args, **kwargs):
+    global loops_constructed
+    loops_constructed += 1
+    construct_loop(self, *args, **kwargs)
+
+
+asyncio.BaseEventLoop.__init__ = count_and_construct_loop
+
 import musicbot
 import musicbot.loader
 import musicbot.audiocontroller
@@ -50,6 +63,7 @@ print(json.dumps({
     "atexit_callbacks": atexit._ncallbacks() - baseline_callbacks,
     "pools_built": bool(loader._pools),
     "sessions": len(linkutils._sessions),
+    "loops_constructed": loops_constructed,
     "children": len(multiprocessing.active_children()),
     "spawn_process_is_stdlib": (
         multiprocessing.get_context("spawn").Process
@@ -77,20 +91,25 @@ from musicbot.urltext import SiteTypes
 LOAD, PRELOAD = loader.Lane.LOAD, loader.Lane.PRELOAD
 
 
-def worker_state_is_set():
-    from musicbot import loader
+async def answer():
+    return True
 
-    return loader._loop is not None and loader._downloader is not None
+
+def worker_state_is_set():
+    from musicbot import loader, worker_context
+
+    runs_coroutines = worker_context.run(answer(), timeout=5)
+    return runs_coroutines and loader._downloader is not None
 
 
 def worker_stdio_is_wrapped():
     import sys
 
-    from musicbot import utils
+    from musicbot import stdio
 
     return {
-        "stdout": isinstance(sys.stdout, utils.OutputWrapper),
-        "stderr": isinstance(sys.stderr, utils.OutputWrapper),
+        "stdout": isinstance(sys.stdout, stdio.OutputWrapper),
+        "stderr": isinstance(sys.stderr, stdio.OutputWrapper),
     }
 
 
@@ -282,22 +301,38 @@ import runpy
 import sys
 import warnings
 
-from musicbot import utils
+from musicbot import dependencies, stdio
 from musicbot.bot import MusicBot
 
-# a wrapped key left None: run was never reached
-seen = {"raised": None, "stdout_wrapped": None, "stderr_wrapped": None}
+dependency_probes = []
+# a key other than raised left None: run was never reached
+seen = {
+    "raised": None,
+    "wrapped_at_run": None,
+    "dependency_probes_before_run": None,
+}
+
+
+def wrapped_streams():
+    return {
+        "stdout": isinstance(sys.stdout, stdio.OutputWrapper),
+        "stderr": isinstance(sys.stderr, stdio.OutputWrapper),
+    }
+
+
+def record_dependency_probe():
+    dependency_probes.append(wrapped_streams())
 
 
 def run_without_connecting(self, *args, **kwargs):
     # by now discord.py would build its logging handler on sys.stderr
-    seen["stdout_wrapped"] = isinstance(sys.stdout, utils.OutputWrapper)
-    seen["stderr_wrapped"] = isinstance(sys.stderr, utils.OutputWrapper)
+    seen["wrapped_at_run"] = wrapped_streams()
+    seen["dependency_probes_before_run"] = list(dependency_probes)
 
 
 # the network and the ffmpeg binary are the boundaries stubbed here
 MusicBot.run = run_without_connecting
-utils.check_dependencies = lambda: None
+dependencies.check_dependencies = record_dependency_probe
 # on 3.13 a loop-needing call with no current loop only warns; 3.14
 # raises, so a warning here is the 3.14 crash
 with warnings.catch_warnings():
@@ -311,6 +346,25 @@ with warnings.catch_warnings():
     except Exception as e:
         seen["raised"] = f"{type(e).__name__}: {e}"
 print(json.dumps(seen))
+"""
+
+
+ASSET_PROBE = """
+import json
+import sys
+
+sys.argv[0] = {argv0!r}
+
+import musicbot
+
+already_imported = "musicbot.audiocontroller" in sys.modules
+
+from musicbot.audiocontroller import asset
+
+print(json.dumps({{
+    "controller_already_imported": already_imported,
+    "asset": asset("disconnect.mp3"),
+}}))
 """
 
 
@@ -404,6 +458,10 @@ def test_importing_musicbot_opens_no_http_session(import_result):
     assert _observed(import_result)["sessions"] == 0
 
 
+def test_importing_musicbot_creates_no_event_loop(import_result):
+    assert _observed(import_result)["loops_constructed"] == 0
+
+
 def test_importing_musicbot_spawns_no_process(import_result):
     assert _observed(import_result)["children"] == 0
 
@@ -417,10 +475,32 @@ def test_importing_musicbot_leaves_the_spawn_process_class_alone(
 def test_entrypoint_wraps_stdout_and_stderr_before_running_the_bot(
     entrypoint,
 ):
-    assert (entrypoint["stdout_wrapped"], entrypoint["stderr_wrapped"]) == (
-        True,
-        True,
+    assert entrypoint["wrapped_at_run"] == {"stdout": True, "stderr": True}
+
+
+def test_entrypoint_probes_dependencies_on_wrapped_streams_before_running(
+    entrypoint,
+):
+    assert entrypoint["dependency_probes_before_run"] == [
+        {"stdout": True, "stderr": True}
+    ]
+
+
+@pytest.mark.parametrize(
+    "argv0",
+    ["-m", str(REPO_ROOT / "musicbot" / "__main__.py")],
+    ids=["-m", "__main__.py"],
+)
+def test_the_asset_path_is_the_repository_file_whatever_argv0_is(
+    tmp_path, argv0
+):
+    observed = _observed(
+        _run_in_fresh_interpreter(tmp_path, ASSET_PROBE.format(argv0=argv0))
     )
+    assert observed["controller_already_imported"] is False
+    disconnect_sound = REPO_ROOT / "assets" / "disconnect.mp3"
+    assert disconnect_sound.is_file()
+    assert Path(observed["asset"]) == disconnect_sound
 
 
 def test_music_bot_can_be_built_with_no_current_event_loop(entrypoint):
@@ -472,6 +552,115 @@ def test_loader_lifecycle_call_outside_init_uses_no_thread_pool(
 
 def test_loader_lifecycle_run_sync_reaches_the_worker_after_init(lifecycle):
     assert lifecycle["run_sync_reaches_worker"] is True
+
+
+# The worker's exit, run in the probe's own process. Its handler is
+# registered first, so it runs last: after the worker's teardown, which
+# itself runs after the Discord extractor's handler.
+WORKER_EXIT_PROBE = """
+import asyncio
+import atexit
+import json
+
+seen = {"client_closed_on_a_running_loop": False}
+sessions = []
+
+
+async def answer():
+    return True
+
+
+def report():
+    from musicbot import worker_context
+
+    try:
+        worker_context.run(answer(), timeout=5)
+    except RuntimeError as e:
+        seen["run_after_exit"] = str(e)
+    else:
+        seen["run_after_exit"] = "no error"
+    seen["sessions_closed"] = [s.closed for s in sessions]
+    print(json.dumps(seen), flush=True)
+
+
+atexit.register(report)
+
+from musicbot import linkutils, loader, worker_context
+from musicbot.yt_dlp_plugins.extractor import discord
+
+
+class FakeClient:
+    def __init__(self, loop):
+        pass
+
+    async def static_login(self, token):
+        pass
+
+    async def get_message(self, channel_id, message_id):
+        return {"author": {"username": "alice"}, "attachments": []}
+
+    async def close(self):
+        # resumes only on a loop that still runs callbacks
+        await asyncio.sleep(0)
+        seen["client_closed_on_a_running_loop"] = True
+
+
+discord.HTTPClient = FakeClient
+loader._init_worker()
+sessions.extend(linkutils._sessions.values())
+LINK = "https://discord.com/channels/1/22/333"
+with worker_context.admitting(LINK):
+    discord.DiscordAttachmentsIE()._real_extract(LINK)
+"""
+
+FAILING_SESSION_CLOSE = """
+import aiohttp
+
+
+async def fail_to_close(self):
+    raise OSError("close failed")
+
+
+aiohttp.ClientSession.close = fail_to_close
+"""
+
+
+@pytest.fixture(scope="module")
+def worker_exit(tmp_path_factory):
+    return _run_in_fresh_interpreter(
+        tmp_path_factory.mktemp("worker_exit"), WORKER_EXIT_PROBE
+    )
+
+
+def test_worker_exit_is_clean(worker_exit):
+    assert (worker_exit.returncode, worker_exit.stderr) == (0, "")
+
+
+def test_worker_exit_closes_the_discord_client_while_the_loop_runs(
+    worker_exit,
+):
+    assert _observed(worker_exit)["client_closed_on_a_running_loop"] is True
+
+
+def test_worker_exit_leaves_no_http_session_open(worker_exit):
+    assert _observed(worker_exit)["sessions_closed"] == [True]
+
+
+def test_worker_exit_closes_the_worker_context(worker_exit):
+    after = _observed(worker_exit)["run_after_exit"]
+    assert "worker context is not started" in after
+
+
+def test_worker_exit_closes_the_context_when_the_session_close_raises(
+    tmp_path,
+):
+    observed = _observed(
+        _run_in_fresh_interpreter(
+            tmp_path, WORKER_EXIT_PROBE + FAILING_SESSION_CLOSE
+        )
+    )
+    assert observed["sessions_closed"] == [False]
+    assert "worker context is not started" in observed["run_after_exit"]
 
 
 @pytest.mark.parametrize("as_file", [True, False], ids=["file", "-c"])

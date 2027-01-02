@@ -279,17 +279,19 @@ def test_no_configured_command_channel_directs_the_panel_nowhere():
 
 
 BUTTON = "\N{MUSICAL NOTE}"
+CUSTOM_EMOJI = SimpleNamespace(id=123456789012345678, name="play")
 
 
-def offered(channel, *, command_channel=None):
+def offered(channel, *, command_channel=None, button=BUTTON):
     """The reactions the bot adds under a supported link posted in
     `channel`."""
     guild = VoiceGuild()
     sett = admission_settings(
-        button_emote=BUTTON, command_channel=command_channel
+        button_emote=button, command_channel=command_channel
     )
     bot = make_bot(settings={guild: sett})
-    bot.user = object()
+    bot.user = SimpleNamespace(id=1)
+    bot.emojis = [SimpleNamespace(id=1, name="other"), CUSTOM_EMOJI]
     reactions = []
 
     async def add_reaction(emoji):
@@ -297,9 +299,9 @@ def offered(channel, *, command_channel=None):
 
     message = SimpleNamespace(
         guild=guild,
-        author=object(),
+        author=SimpleNamespace(id=5),
         channel=channel,
-        content=YOUTUBE,
+        content=f"listen to {YOUTUBE}",
         add_reaction=add_reaction,
     )
 
@@ -310,6 +312,18 @@ def offered(channel, *, command_channel=None):
 
     run(scenario())
     return reactions
+
+
+@pytest.mark.parametrize(
+    "stored, reaction",
+    [(BUTTON, BUTTON), (str(CUSTOM_EMOJI.id), CUSTOM_EMOJI)],
+    ids=["plain", "custom"],
+)
+def test_a_message_with_a_supported_link_gets_the_button_emoji(
+    stored, reaction
+):
+    anywhere = SimpleNamespace(id=3)
+    assert offered(anywhere, button=stored) == [reaction]
 
 
 def test_no_button_is_offered_outside_the_command_channel():
