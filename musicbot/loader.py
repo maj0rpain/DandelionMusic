@@ -12,6 +12,7 @@ from multiprocessing import get_context as mp_context
 from typing import Dict, List, Optional, Union
 
 from yt_dlp import YoutubeDL
+from yt_dlp.extractor.generic import GenericIE
 from yt_dlp.utils import DownloadError
 
 from config import config
@@ -21,6 +22,7 @@ from musicbot.audiotags import nice_title, read_tags
 from musicbot.song import LoadResult, Song
 from musicbot.utils import wrap_stdio
 from musicbot.linkutils import (
+    ALLOWED_EXTRACTORS,
     ExtractorT,
     get_ie,
     SpotifyTrack,
@@ -74,16 +76,27 @@ def admits_link(url: str) -> bool:
     return not is_message_link(url) or url == worker_context.admitted_link()
 
 
+class _Downloader(YoutubeDL):
+    """Keeps the generic extractor out of reach of every url, once
+    `allowed_extractors` has left it out at the start."""
+
+    def get_info_extractor(self, ie_key):
+        """As the base method, but the generic extractor is made afresh
+        and never registered: the base method would add it for the rest of
+        the worker's life. yt-dlp asks for it for a playlist entry keyed
+        `Generic` and to find the embeds in a page already fetched."""
+        if ie_key == GenericIE.ie_key():
+            return GenericIE(self)
+        return super().get_info_extractor(ie_key)
+
+
 def _new_downloader() -> YoutubeDL:
-    return YoutubeDL(
+    return _Downloader(
         {
             "format": "bestaudio/best",
             "extract_flat": "in_playlist",
             "noplaylist": True,
-            # default_search shouldn't be needed as long as
-            # we don't pass plain text to the downloader.
-            # still leaving it just in case
-            "default_search": "auto",
+            "allowed_extractors": list(ALLOWED_EXTRACTORS),
             "cookiefile": config.COOKIE_PATH,
             "quiet": True,
             "extractor_args": {
