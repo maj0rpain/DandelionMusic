@@ -7,6 +7,7 @@ whitelist, which the database owns instead.
 
 import re
 import shlex
+from functools import cache
 from pathlib import Path
 
 import jsonc
@@ -262,6 +263,8 @@ def test_dockerfile_declares_no_bot_setting_as_arg_or_env():
             )
 
 
+# The cached result is shared between tests: never mutate it.
+@cache
 def _compose_services():
     import yaml
 
