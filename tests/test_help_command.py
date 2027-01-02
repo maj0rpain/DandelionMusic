@@ -34,6 +34,21 @@ ADMISSION_REFUSED_COMMANDS = {
     "playlist load",
 }
 
+PLAY_USAGE = (
+    "d!p [link/video title/keywords/playlist/soundcloud link/spotify link"
+    "/bandcamp link/twitter link]"
+)
+PLAY_HELP = "Play a supported link or search on youtube"
+PLAYNEXT_USAGE = "d!pn [link/video title/keywords]"
+PLAYNEXT_HELP = (
+    "Play a supported link or search result right after the current song"
+)
+PLAYNEXT_PLAYLIST_HELP = (
+    "A playlist of more than one track is added to the end of the queue"
+    " instead."
+)
+SLASH_DESCRIPTION_LIMIT = 100
+
 
 @pytest.fixture(scope="module")
 def bot():
@@ -68,6 +83,33 @@ def help_for(bot, ctx):
     help_command = bot.help_command.copy()
     help_command.context = ctx
     return help_command
+
+
+def rendered_help(bot, command=None):
+    "The text `d!help <command>` sends, or `d!help` with no command"
+    ctx = refusing_context(bot)
+    ctx.bot = bot
+    ctx.command = None
+    ctx.clean_prefix = "d!"
+    sent = []
+
+    async def send(content=None, **kwargs):
+        sent.append(content)
+
+    ctx.send = send
+    help_command = help_for(bot, ctx)
+    if command is None:
+        run(help_command.send_bot_help(help_command.get_bot_mapping()))
+    else:
+        run(help_command.send_command_help(command))
+    return "\n".join(sent)
+
+
+def short_line(command_list, name):
+    "The help line the `d!help` command list shows next to a command"
+    lines = [line.split(maxsplit=1) for line in command_list.splitlines()]
+    [text] = [line[1] for line in lines if len(line) == 2 and line[0] == name]
+    return text
 
 
 def listed(bot, ctx, candidates):
@@ -106,19 +148,38 @@ def test_help_leaves_no_admission_state_on_the_context(bot):
 
 
 def test_help_for_a_hidden_owner_command_still_renders(bot):
-    ctx = refusing_context(bot)
-    sent = []
-
-    async def send(content=None, **kwargs):
-        sent.append(content)
-
-    ctx.send = send
-    ctx.clean_prefix = "d!"
-    help_command = help_for(bot, ctx)
     command = bot.get_command("guild_whitelist add")
     assert command.hidden
-    run(help_command.send_command_help(command))
-    assert any("d!add" in m and "Arguments" in m for m in sent)
+    text = rendered_help(bot, command)
+    assert "d!add" in text
+    assert "Arguments" in text
+
+
+def test_command_list_tells_playnext_from_play(bot):
+    command_list = rendered_help(bot)
+    assert short_line(command_list, "playnext") == PLAYNEXT_HELP
+    assert short_line(command_list, "play") == PLAY_HELP
+    assert PLAYNEXT_PLAYLIST_HELP not in command_list
+
+
+def test_playnext_help_describes_playnext(bot):
+    lines = rendered_help(bot, bot.get_command("playnext")).splitlines()
+    assert PLAYNEXT_USAGE in lines
+    assert PLAYNEXT_HELP in lines
+    assert PLAYNEXT_PLAYLIST_HELP in lines
+    assert PLAY_USAGE not in lines
+
+
+def test_playnext_slash_description_is_its_usage_line(bot):
+    description = bot.get_command("playnext").app_command.description
+    assert description == PLAYNEXT_USAGE
+    assert len(description) <= SLASH_DESCRIPTION_LIMIT
+
+
+def test_play_help_is_unchanged(bot):
+    play = bot.get_command("play")
+    assert play.description == PLAY_USAGE
+    assert play.help == PLAY_HELP
 
 
 def test_every_owner_only_command_is_hidden(bot):

@@ -251,8 +251,8 @@ class Music(commands.Cog):
 
     @commands.hybrid_command(
         name="playnext",
-        description=config.HELP_YT_LONG,
-        help=config.HELP_YT_SHORT,
+        description=config.HELP_PLAYNEXT_LONG,
+        help=config.HELP_PLAYNEXT_SHORT,
         aliases=["pn"],
     )
     @joining_command
