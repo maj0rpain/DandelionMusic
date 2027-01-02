@@ -20,7 +20,7 @@ from musicbot.admission import (
 from musicbot.bot import MusicBot
 from musicbot.outcome import render
 from musicbot.library_display import KIND_EMOJI, trim
-from musicbot.library_session import BrowseSession, Frame
+from musicbot.library_session import BrowseSession, Frame, Move
 from musicbot.views import OwnedView, admit_click
 
 PAGE_SIZE = 25
@@ -488,15 +488,11 @@ class LibraryBrowseView(LibraryView):
         destructive.
 
         The turn is undone when its draw does not land (see
-        _draw_or_undo()) by session.restore_position(), which leaves
-        the drawn enrichment and level_revision alone, so an
-        enrichment in flight for this level still lands."""
-        position = self.session.position()
-        self.session.page_by(delta)
-        await self._draw_or_undo(
-            interaction,
-            lambda: self.session.restore_position(position),
-        )
+        _draw_or_undo()) by the move's own undo, which leaves the
+        drawn enrichment and level_revision alone, so an enrichment in
+        flight for this level still lands."""
+        move = self.session.page_by(delta)
+        await self._draw_or_undo(interaction, move.undo)
 
     async def _draw_or_undo(
         self,
@@ -534,21 +530,21 @@ class LibraryBrowseView(LibraryView):
         chosen: str,
         label: Optional[str] = None,
     ):
-        previous = self.session.snapshot()
-        descent = self.session.descend(chosen)
-        if descent.changed_level:
-            await self._enter_level(interaction, previous)
+        move = self.session.descend(chosen)
+        if move.changed_level:
+            await self._enter_level(interaction, move)
             return
-        artist, album, _ = descent.track
-        # ASCII throughout: unlike everything else built here this
+        artist, album, _ = move.track
+        # ASCII separators: unlike everything else built here this
         # ends up in print(), and a redirected stdout encodes with
-        # the locale's codec rather than UTF-8
+        # the locale's codec rather than UTF-8 (the names, and the "…"
+        # of a trimmed label, may still be non-ASCII)
         source = f"browse: {artist} - {album} - {label}"
-        await self.queue(interaction, [descent.track], source)
+        await self.queue(interaction, [move.track], source)
 
     async def go_back(self, interaction: discord.Interaction):
-        previous = self.session.snapshot()
-        if not self.session.back():
+        move = self.session.back()
+        if not move.changed_level:
             # Already at the root: no level to enter, and nothing on
             # the message would change, so answer the interaction and
             # stop - an unanswered one shows the user "This
@@ -559,14 +555,14 @@ class LibraryBrowseView(LibraryView):
             # a level already left is dispatchable until the edit
             # replacing it lands (_draw() keeps its view set), but the
             # guard turns such a click away while that edit is in
-            # flight. It stays because back() returning False is part
-            # of the cursor's contract, and one defer costs less than
-            # being wrong about that.
+            # flight. It stays because a back() that changes no level
+            # is part of the session's contract, and one defer costs
+            # less than being wrong about that.
             await interaction.response.defer()
             return
-        await self._enter_level(interaction, previous)
+        await self._enter_level(interaction, move)
 
-    async def _enter_level(self, interaction: discord.Interaction, previous):
+    async def _enter_level(self, interaction: discord.Interaction, move: Move):
         """Shows the new level immediately, then fills the enrichment
         in behind it.
 
@@ -594,21 +590,15 @@ class LibraryBrowseView(LibraryView):
         enrichment either: the lookup finishes in the background and
         caches its result, so a revisit is instant.
 
-        The cursor has already moved by the time this is called, and
-        bumped level_revision doing it. Nothing may be awaited between
-        that move and enter_level() below, or a click could bump it
-        again first and this call would drop its own enrichment. (It
-        holds: descend() and back() both mutate synchronously, and the
-        first suspension here is the defer().)
+        `move` is the level change, already made: the session moved,
+        cleared the old level's enrichment and issued `move.token` in
+        one synchronous call, so no click can have come between them.
 
-        `previous` is the caller's session.snapshot() from before the
-        move. A failed first draw is undone by _draw_or_undo(), which
-        restores it, so no enrichment is resolved for a level nobody
-        can see."""
-        token = self.session.enter_level()
-        if not await self._draw_or_undo(
-            interaction, lambda: self.session.restore(previous)
-        ):
+        A failed first draw is undone by _draw_or_undo() with the
+        move's undo, and returns here before any enrichment is
+        resolved: nobody can see that level, and the token of an
+        undone move must not be offered (see Move)."""
+        if not await self._draw_or_undo(interaction, move.undo):
             return
 
         try:
@@ -620,7 +610,7 @@ class LibraryBrowseView(LibraryView):
             return
 
         # unguarded, staleness checked in _render_enrichment()
-        await self._render_enrichment(interaction, token, enrichment)
+        await self._render_enrichment(interaction, move.token, enrichment)
 
     async def queue_current_level(
         self, interaction: discord.Interaction, source: str

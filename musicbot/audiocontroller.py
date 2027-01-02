@@ -257,6 +257,7 @@ class AudioController(object):
             on_play_failed=lambda: self.udisconnect("playback error"),
             get_loop=lambda: self.bot.loop,
             log_label=self._log_label,
+            connect_timeout=utils.VC_CONNECT_TIMEOUT,
         )
 
         # according to Python documentation, we need
@@ -444,8 +445,10 @@ class AudioController(object):
 
     def is_idle(self) -> bool:
         """True when a new track may be started: the voice client is
-        neither playing nor paused and no start is pending. Every
-        "start if idle" path asks this. Loop only."""
+        neither playing nor paused, no start is pending and no track's
+        end is awaited (one that ended on its own a moment ago is still
+        the head of the queue). Every "start if idle" path asks this.
+        Loop only."""
         return self.playback.state is PlaybackState.IDLE
 
     def track_history(self):
@@ -517,7 +520,7 @@ class AudioController(object):
         return await self.playback.start(song)
 
     async def ensure_playing(self) -> Optional[bool]:
-        """Starts the head of the queue if nothing is playing and the
+        """Starts the head of the queue if idle (see is_idle()) and the
         queue is non-empty, returning the start's result; otherwise
         preloads the queue and returns `None`. The one "start if idle"
         rule for everything that adds to the queue."""
@@ -527,8 +530,8 @@ class AudioController(object):
         return None
 
     def _would_start(self) -> bool:
-        """Whether a request placed now triggers the start: nothing is
-        playing and the queue is empty."""
+        """Whether a request placed now triggers the start: playback
+        is idle (see is_idle()) and the queue is empty."""
         return self.is_idle() and len(self.playlist) == 0
 
     def _refusal(self) -> Optional[OutcomeKind]:
@@ -614,7 +617,7 @@ class AudioController(object):
         batch: Optional[BatchReport] = None,
     ) -> EnqueueOutcome:
         """Puts `song` directly after the current track, refreshes the
-        backup and starts playing if nothing is (see ensure_playing()).
+        backup and starts playing if idle (see is_idle()).
         Reports as enqueue() does."""
         index, start = await self._place_and_start(
             lambda: self.playlist.insert_next(song)
@@ -628,7 +631,7 @@ class AudioController(object):
         batch: Optional[BatchReport] = None,
     ) -> EnqueueOutcome:
         """Appends `songs` to the queue, refreshes the backup once and
-        starts playing if nothing is (see ensure_playing()).
+        starts playing if idle (see is_idle()).
 
         Returns PLAYLIST when it places more than one song or `batch`
         is given, else the single song's outcome."""
@@ -646,9 +649,10 @@ class AudioController(object):
     def load_backup(self) -> RestoreResult:
         """Reloads the playlist backup, starting nothing.
 
-        Refuses while something is playing or paused, before touching
-        the backup or the queue: starting the head then would make
-        discord.py refuse play() and the controller disconnect (#24).
+        Refuses unless idle (see is_idle()), before touching the backup
+        or the queue: starting the head over a playing or paused track
+        would make discord.py refuse play() and the controller
+        disconnect (#24).
         Reports BACKUP_UNREADABLE, changing nothing, when the backup
         exists but cannot be loaded, NOTHING_TO_RESTORE when the queue
         is still empty, and READY when start_restored() has a head."""
@@ -765,9 +769,10 @@ class AudioController(object):
         songs: List[Optional[Song]] = []
         tail = uris
 
-        # With nothing playing, the first track is loaded and enqueued
-        # on its own before the rest (this only splits the batch; the
-        # start still goes through enqueue -> ensure_playing()).
+        # If idle (see is_idle()), the first track is loaded and
+        # enqueued on its own before the rest (this only splits the
+        # batch; the start still goes through enqueue ->
+        # ensure_playing()).
         # Batching means the whole batch has to finish before any of
         # it is queued, where the per-track
         # path this replaced began on track one - a few hundred

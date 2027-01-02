@@ -1,10 +1,12 @@
 """The command error handler classifies each error: an unknown command
 is ignored, bad input and a failed check get a reply without a
-traceback, anything else a reply and a traceback."""
+traceback, anything else a traceback and a reply. The traceback is
+printed even when that reply cannot be sent."""
 
 import types
 from typing import Callable, NamedTuple
 
+import discord
 import pytest
 from discord import app_commands
 from discord.ext import commands
@@ -13,8 +15,19 @@ from config import config
 from musicbot import bot as bot_module
 from musicbot.loader import SongError
 from musicbot.admission import CheckError
-from discord_fakes import RecordingCtx, real_music_bot
+from discord_fakes import RecordingCtx, http_error, real_music_bot
 from helpers import run
+
+
+class UnsendableCtx(RecordingCtx):
+    """A context whose every reply raises `error`."""
+
+    def __init__(self, error):
+        super().__init__()
+        self.error = error
+
+    async def send(self, message=None, **kwargs):
+        raise self.error
 
 
 @pytest.fixture(scope="module")
@@ -223,3 +236,14 @@ def test_command_error_is_classified(music_bot, row, wrap):
     reply_to = received if row.printed else error
     assert sent == row.expected_sends(reply_to)
     assert printed == ([received] if row.printed else [])
+
+
+def test_failure_is_printed_even_when_its_reply_fails(music_bot, monkeypatch):
+    printed = []
+    monkeypatch.setattr(bot_module, "print_exception", printed.append)
+    error = commands.CommandInvokeError(RuntimeError("boom"))
+    reply_error = http_error()
+    with pytest.raises(discord.HTTPException) as raised:
+        run(music_bot.on_command_error(UnsendableCtx(reply_error), error))
+    assert raised.value is reply_error
+    assert printed == [error]
