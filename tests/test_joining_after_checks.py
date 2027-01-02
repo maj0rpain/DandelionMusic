@@ -39,7 +39,8 @@ class RecordingController:
     `disconnect_on_load` load_backup() refuses as a disconnect that began
     after the hooks admitted the request (is_disconnecting() stays False
     for it); with `disconnect_on_start`, start_restored() refuses as a
-    teardown begun during the join; with `disconnect_on_prev`,
+    teardown begun during the join; with `active_on_start`, it refuses
+    as another start landed during the join; with `disconnect_on_prev`,
     prev_song() turns is_disconnecting() true; `events`,
     when set, gets ("load_backup",) appended by load_backup()."""
 
@@ -54,6 +55,7 @@ class RecordingController:
         prev_result=True,
         disconnect_on_load=False,
         disconnect_on_start=False,
+        active_on_start=False,
     ):
         self.name = "controller"
         self.backup = None if backup is None else list(backup)
@@ -63,6 +65,7 @@ class RecordingController:
         self.disconnecting = False
         self.disconnect_on_load = disconnect_on_load
         self.disconnect_on_start = disconnect_on_start
+        self.active_on_start = active_on_start
         self.disconnect_on_prev = disconnect_on_prev
         self.prev_result = prev_result
         self.events = None
@@ -94,6 +97,9 @@ class RecordingController:
         if self.disconnect_on_start:
             # teardown began during the join
             return RestoreResult.REFUSED_WHILE_DISCONNECTING
+        if self.active_on_start:
+            # another start landed during the join
+            return RestoreResult.REFUSED_WHILE_ACTIVE
         if not self.queue:
             return RestoreResult.NOTHING_TO_RESTORE
         self.calls.append("start_restored")
@@ -463,6 +469,14 @@ def test_restore_reset_race_says_the_queue_is_empty_and_plays_nothing():
     run(Music._restore.callback(cog, ctx))
     assert sent == [config.QUEUE_EMPTY]
     assert first.calls == [] and second.calls == []
+
+
+def test_restore_overtaken_during_the_join_says_already_playing():
+    controller = RecordingController(backup=["x"], active_on_start=True)
+    guild, ctx, cog, sent = body_ctx("restore", controller, role="dj")
+    invoke(cog, ctx, Music._restore.callback)
+    assert guild.events == [("defer",), ("load_backup",), ("connect", "b")]
+    assert sent == [config.RESTORE_WHILE_ACTIVE]
 
 
 def test_restore_with_teardown_during_the_join_says_disconnecting():
