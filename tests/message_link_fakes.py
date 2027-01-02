@@ -102,8 +102,24 @@ class LinkGuild:
         return self.channels.get(channel_id)
 
 
+def discord_attachments(*filenames):
+    """A message's attachments as Discord's API gives them, in the given
+    order, with ids counted from 9."""
+    return [
+        {"id": str(i), "url": f"https://cdn/{name}", "filename": name}
+        for i, name in enumerate(filenames, start=9)
+    ]
+
+
+_TWO_SONGS = discord_attachments("a.mp3", "b.mp3")
+
+
 class FakeHTTPClient:
+    """The Discord API fake: every message it answers holds
+    `attachments`, settable per test."""
+
     instances = []
+    attachments = _TWO_SONGS
     login_error = None
     fetch_error = None
 
@@ -125,10 +141,7 @@ class FakeHTTPClient:
             raise FakeHTTPClient.fetch_error
         return {
             "author": {"username": "alice"},
-            "attachments": [
-                {"id": "9", "url": "https://cdn/a.mp3", "filename": "a.mp3"},
-                {"id": "10", "url": "https://cdn/b.mp3", "filename": "b.mp3"},
-            ],
+            "attachments": FakeHTTPClient.attachments,
         }
 
     async def close(self):
@@ -153,9 +166,11 @@ def install_extractor_client(
 
 
 def install_fake_discord_client(monkeypatch, register=lambda *a, **k: None):
-    """Reset `FakeHTTPClient` and install it as the extractor's client,
-    with a bot token and `register` standing in for `atexit.register`."""
+    """Reset `FakeHTTPClient`, its `attachments` to two playable ones,
+    and install it as the extractor's client, with a bot token and
+    `register` standing in for `atexit.register`."""
     FakeHTTPClient.instances = []
+    FakeHTTPClient.attachments = _TWO_SONGS
     FakeHTTPClient.login_error = None
     FakeHTTPClient.fetch_error = None
     install_extractor_client(monkeypatch, FakeHTTPClient, register)
