@@ -171,6 +171,11 @@ def test_the_gate_imports_neither_the_loader_nor_linkutils_at_module_level():
         assert parts[0] not in ("loader", "linkutils"), name
 
 
+def test_the_gate_imports_normalize_track_from_urltext_at_module_level():
+    names = imported_names(message_link, module_level_only=True)
+    assert "musicbot.urltext.normalize_track" in names
+
+
 def test_a_checked_track_cannot_be_built_with_an_admitted_link():
     with pytest.raises(TypeError):
         message_link.CheckedTrack(LINK, LINK)

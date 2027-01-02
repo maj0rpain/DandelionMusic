@@ -25,7 +25,7 @@ from discord.ext.commands import CommandError, NotOwner
 
 from config import config
 from musicbot.song import Song
-from musicbot.linkutils import SiteTypes, bare_url
+from musicbot.urltext import SiteTypes, bare_url
 
 # avoiding circular import
 if TYPE_CHECKING:
@@ -70,9 +70,9 @@ def get_audiocontroller(ctx: Context) -> "AudioController":
     """This guild's AudioController, or a CheckError explaining that
     the bot is still starting.
 
-    on_ready registers a controller for every guild, but that loop
-    awaits a network call per guild, and only prefix commands wait for
-    it to finish (process_commands awaits absolutely_ready).
+    on_ready registers a controller for every admitted guild, but it
+    loads the settings and the whitelist first, and only prefix
+    commands wait for it (process_commands awaits absolutely_ready).
     Application commands and component interactions are dispatched
     straight to the command, so they can land in that gap. Indexing
     the controllers directly turned that into a bare KeyError
