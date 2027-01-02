@@ -276,7 +276,7 @@ d!disconnect / d!dc
 ```
 d!history
 ```
-* Shows you the titles of the X last played songs. Configurable in the .env file (MAX_HISTORY_LENGTH)
+* Shows you the titles of the X last played songs. Configurable in the .env file (MAX_TRACKNAME_HISTORY_LENGTH)
 
 
 ### Utility
