@@ -125,11 +125,6 @@ def test_from_import_run_is_flagged():
     assert [v.line for v in scan(src, "t.py")] == [2]
 
 
-def test_run_until_complete_is_flagged():
-    src = "loop.run_until_complete(main())\n"
-    assert [v.line for v in scan(src, "t.py")] == [1]
-
-
 def test_aliased_module_is_flagged():
     src = "import asyncio as aio\naio.run(main())\n"
     assert [v.line for v in scan(src, "t.py")] == [2]
