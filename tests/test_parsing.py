@@ -3,7 +3,9 @@ URL routing. Each one decides something the bot then acts on, and each
 is a pure function of its input."""
 
 import pytest
+from yt_dlp.extractor.youtube import YoutubeSearchIE
 
+from musicbot import linkutils
 from musicbot.audiotags import AudioTags, _parse_year, nice_title
 from musicbot.linkutils import get_site_type, identify_url
 from musicbot.loader import _parse_expire
@@ -73,6 +75,21 @@ class TestParseExpire:
         assert _parse_expire("https://h/p?noexpire=5") is None
 
 
+# claimed by yt-dlp's Mediasite extractor on any host
+MEDIASITE_URL = (
+    "https://{host}/Mediasite/Play/2db6c271681e4f199af3c60d1f82869b1d"
+)
+
+
+@pytest.fixture
+def no_remembered_extractors():
+    """No answer get_ie remembers coming in or going out, for a test that
+    patches the extractor list."""
+    linkutils.get_ie.cache_clear()
+    yield
+    linkutils.get_ie.cache_clear()
+
+
 class TestIdentifyUrl:
     @pytest.mark.parametrize(
         "text",
@@ -97,6 +114,26 @@ class TestIdentifyUrl:
         result = identify_url(text)
         assert not isinstance(result, SiteTypes)
         assert result.IE_NAME == ie_name
+
+    def test_a_real_search_extractor_class_keeps_its_prefix(
+        self, monkeypatch, no_remembered_extractors
+    ):
+        # as when yt-dlp's lazy extractors are off
+        monkeypatch.setattr(linkutils, "EXTRACTORS", [YoutubeSearchIE])
+        assert identify_url("ytsearch:foo") is YoutubeSearchIE
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "peertube:127.0.0.1:d8943b2d-8280-497b-85ec-bc282ec2afdc",
+            "view-source:example.invalid/x",
+            "wat:ever",
+            "nrk:123",
+            "kaltura:1:1_abc",
+        ],
+    )
+    def test_a_key_of_any_other_extractor_is_not_a_url(self, text):
+        assert identify_url(text) is SiteTypes.NOT_URL
 
     def test_plain_text_is_not_a_url(self):
         assert identify_url("some song name") is SiteTypes.NOT_URL
@@ -149,6 +186,32 @@ class TestIdentifyUrl:
     def test_a_refused_direct_media_link_is_unknown(self, url):
         assert identify_url(url) is SiteTypes.UNKNOWN
 
+    @pytest.mark.parametrize(
+        "url",
+        [
+            "view-source:http://127.0.0.1:4416/anything",
+            "view-source:http://169.254.169.254/latest/meta-data/",
+            "view-source:https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+            "rtmp://example.invalid/live/x",
+            "rtmps://example.invalid/live/x",
+            "lbry://@a/b",
+        ],
+    )
+    def test_an_extractors_url_in_another_scheme_is_unknown(self, url):
+        assert identify_url(url) is SiteTypes.UNKNOWN
+
+    def test_a_wildcard_host_extractors_url_on_a_public_host_is_its(self):
+        result = identify_url(MEDIASITE_URL.format(host="example.invalid"))
+        assert not isinstance(result, SiteTypes)
+        assert result.ie_key() == "Mediasite"
+
+    @pytest.mark.parametrize("host", ["127.0.0.1", "localhost"])
+    def test_a_wildcard_host_extractors_url_on_a_refused_host_is_unknown(
+        self, host
+    ):
+        url = MEDIASITE_URL.format(host=host)
+        assert identify_url(url) is SiteTypes.UNKNOWN
+
     def test_unknown_site(self):
         assert (
             identify_url("https://example.invalid/page.html")
@@ -158,6 +221,11 @@ class TestIdentifyUrl:
     def test_youtube_resolves_to_an_extractor(self):
         result = identify_url("https://www.youtube.com/watch?v=dQw4w9WgXcQ")
         assert not isinstance(result, SiteTypes)
+
+    def test_a_message_link_resolves_to_its_extractor(self):
+        result = identify_url("https://discord.com/channels/1/2/3")
+        assert not isinstance(result, SiteTypes)
+        assert result.ie_key() == "DiscordAttachments"
 
     def test_file_uri_is_gated_on_the_library_being_enabled(self, monkeypatch):
         from config import config

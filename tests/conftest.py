@@ -1,6 +1,8 @@
 import asyncio
 import os
 import sys
+import threading
+from pathlib import Path
 
 import pytest
 
@@ -211,6 +213,45 @@ def no_sleep(monkeypatch):
 
     monkeypatch.setattr(asyncio, "sleep", sleep)
     return stub
+
+
+class HeldWrite:
+    """What `held_write` returns. Each file write stops just before its
+    temp file replaces the real one, until `release()`; later writes
+    then go straight through. `written` is the content of every temp
+    file that got that far, and `error`, when set, fails the next
+    write released."""
+
+    def __init__(self, replace):
+        self.written = []
+        self.error = None
+        self._replace = replace
+        self._reached = threading.Event()
+        self._released = threading.Event()
+
+    def __call__(self, tmp, path):
+        self.written.append(Path(tmp).read_text(encoding="utf-8"))
+        self._reached.set()
+        assert self._released.wait(5), "the held write was never released"
+        error, self.error = self.error, None
+        if error is not None:
+            raise error
+        self._replace(tmp, path)
+
+    async def reached(self):
+        """Waits, off the loop, until a write is being held."""
+        assert await asyncio.to_thread(self._reached.wait, 5)
+
+    def release(self):
+        self._released.set()
+
+
+@pytest.fixture
+def held_write(monkeypatch):
+    """Holds the writes that go through `os.replace`: a `HeldWrite`."""
+    held = HeldWrite(os.replace)
+    monkeypatch.setattr(os, "replace", held)
+    return held
 
 
 @pytest.fixture
