@@ -63,6 +63,29 @@ def test_list_names_filters_by_guild_and_prefix():
     assert with_db(test) == (["jazz", "rap", "rock"], ["rap", "rock"])
 
 
+@pytest.mark.parametrize(
+    "prefix, expected",
+    [
+        ("rock_", ["rock_mix"]),
+        # sqlite's LIKE ignores ASCII case.
+        ("ROCK_", ["rock_mix"]),
+        ("%", []),
+        ("100%", ["100%"]),
+        ("a/", ["a/b"]),
+        ("a\\", ["a\\b"]),
+    ],
+)
+def test_list_names_matches_the_prefix_literally(prefix, expected):
+    names = ["rock_mix", "rockXmix", "100%", "100x", "a/b", "a\\b", "axb"]
+
+    async def test(factory):
+        for name in names:
+            await playlists.save(factory, PlaylistRef(GUILD, name), [A])
+        return await playlists.list_names(factory, GUILD, prefix=prefix)
+
+    assert with_db(test) == expected
+
+
 def test_delete_removes_the_playlist():
     async def test(factory):
         await playlists.save(factory, MIX, [A])
@@ -330,23 +353,48 @@ class Gate:
         return _PausedSession(session, self.paused, self.release)
 
 
+class SessionRequests:
+    """A session factory that counts the sessions asked of it."""
+
+    def __init__(self, factory):
+        self._factory = factory
+        self.count = 0
+
+    def __call__(self):
+        self.count += 1
+        return self._factory()
+
+
 WAIT = 1.0
+# Loop turns an operation gets to ask for its session; one that is not
+# queued behind another asks on its first turn, the rest are margin.
+SESSION_REQUEST_TURNS = 5
 
 
 async def overlap(factory, first, second):
-    """Starts ``first(gated_factory)``, pauses it mid-operation, starts
-    ``second(factory)`` and gives it a bounded wait, then releases the
-    first. Returns (second finished during the wait, first outcome,
-    second outcome); an outcome is the exception raised or None."""
+    """Starts ``first(gated_factory)``, pauses it mid-operation, then
+    starts ``second(recording_factory)`` and yields a few loop turns.
+    If the second has asked for no session, it is queued behind the
+    first, which is released at once. If it has asked for one, it gets
+    a bounded wait to finish before the first is released. Returns
+    (second finished during the wait, first outcome, second outcome);
+    the first value is False when there was no wait, and an outcome is
+    the exception raised or None."""
     gate = Gate(factory)
     task1 = asyncio.ensure_future(first(gate))
     await gate.paused.wait()
-    task2 = asyncio.ensure_future(second(factory))
-    done, _ = await asyncio.wait({task2}, timeout=WAIT)
+    requests = SessionRequests(factory)
+    task2 = asyncio.ensure_future(second(requests))
+    for _ in range(SESSION_REQUEST_TURNS):
+        await asyncio.sleep(0)
+    finished = False
+    if requests.count:
+        done, _ = await asyncio.wait({task2}, timeout=WAIT)
+        finished = bool(done)
     gate.release.set()
     outcomes = await asyncio.gather(task1, task2, return_exceptions=True)
     return (
-        bool(done),
+        finished,
         *[o if isinstance(o, BaseException) else None for o in outcomes],
     )
 

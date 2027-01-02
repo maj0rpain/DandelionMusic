@@ -137,8 +137,9 @@ class ControllerChannel:
 
 class PlaybackVoiceClient:
     """Behaves like discord.py's VoiceClient where the controller can
-    tell: play() refuses while something is playing, and stop() ends
-    the track and runs the `after` callback play() was given."""
+    tell: play() refuses while `connected` is off, then while something
+    is playing, and stop() ends the track and runs the `after` callback
+    play() was given."""
 
     def __init__(self):
         self.playing = False
@@ -175,6 +176,8 @@ class PlaybackVoiceClient:
     def play(self, source, *, after=None):
         import discord
 
+        if not self.connected:
+            raise discord.ClientException("Not connected to voice.")
         if self.playing:
             raise discord.ClientException("Already playing audio.")
         self.played.append(source)

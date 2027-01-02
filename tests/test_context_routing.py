@@ -1,4 +1,4 @@
-"""Context routes interaction sends through one helper."""
+"""Context.send routes a reply to the interaction or the parent send."""
 
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -26,13 +26,6 @@ def make_interaction(response_done):
         followup=SimpleNamespace(send=AsyncMock(return_value="followup")),
         original_response=AsyncMock(return_value="original"),
     )
-
-
-def make_ctx(response_done):
-    ctx = object.__new__(Context)
-    interaction = make_interaction(response_done)
-    ctx.interaction = interaction
-    return ctx, interaction
 
 
 def make_send_ctx(monkeypatch, interaction, destination=None, registered=True):
@@ -64,34 +57,6 @@ def make_send_ctx(monkeypatch, interaction, destination=None, registered=True):
         sessions=SimpleNamespace(panel=lambda guild: panel)
     )
     return ctx, parent, panel
-
-
-def test_response_done_sends_followup():
-    ctx, interaction = make_ctx(True)
-    result = run(ctx._send_to_interaction("hi", original_response=True))
-    assert result == "followup"
-    interaction.followup.send.assert_awaited_once_with("hi")
-    interaction.response.send_message.assert_not_awaited()
-    interaction.original_response.assert_not_awaited()
-
-
-def test_response_not_done_sends_message():
-    ctx, interaction = make_ctx(False)
-    run(ctx._send_to_interaction("hi"))
-    interaction.response.send_message.assert_awaited_once_with("hi")
-    interaction.original_response.assert_not_awaited()
-
-
-def test_response_not_done_returns_send_message_result():
-    ctx, interaction = make_ctx(False)
-    assert run(ctx._send_to_interaction("hi")) == "first"
-
-
-def test_response_not_done_returns_original_response():
-    ctx, interaction = make_ctx(False)
-    result = run(ctx._send_to_interaction("hi", original_response=True))
-    assert result == "original"
-    interaction.response.send_message.assert_awaited_once_with("hi")
 
 
 def test_no_interaction_view_path_uses_parent_send(monkeypatch):
@@ -170,3 +135,13 @@ def test_view_path_not_done_returns_original_response(monkeypatch):
     interaction.response.send_message.assert_awaited_once_with(
         "x", view="VIEW"
     )
+
+
+def test_view_path_done_returns_followup(monkeypatch):
+    interaction = make_interaction(True)
+    ctx, parent, _ = make_send_ctx(monkeypatch, interaction)
+    assert run(ctx.send("x")) == "followup"
+    interaction.followup.send.assert_awaited_once_with("x", view="VIEW")
+    interaction.response.send_message.assert_not_awaited()
+    interaction.original_response.assert_not_awaited()
+    parent.assert_not_awaited()

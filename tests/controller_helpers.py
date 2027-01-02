@@ -76,6 +76,13 @@ def _run(controller, scenario):
     return run(main())
 
 
+async def _start_playing(controller):
+    """Starts the queue head on the running loop and lets it settle."""
+    controller.bot.loop = asyncio.get_running_loop()
+    await controller.ensure_playing()
+    await _settle()
+
+
 def _run_while_playing(controller, intent):
     """Runs `intent` (a plain callable, or one returning a coroutine,
     which is awaited) with a track already playing, then lets the
@@ -169,6 +176,13 @@ def _save_backup(controller):
 
 def _titles(controller):
     return [song.title for song in controller.playlist.playque]
+
+
+def _played(controller):
+    return [
+        source.original.url.rsplit("/", 1)[-1]
+        for source in controller.guild.voice_client.played
+    ]
 
 
 def _preloaded(stub_loader, since=0):
