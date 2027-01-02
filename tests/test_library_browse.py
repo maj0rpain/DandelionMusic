@@ -6,8 +6,8 @@ whose every entry point took an Interaction, so the only way to
 exercise them was a human clicking buttons in Discord.
 
 Synchronous throughout - the cursor is, deliberately. The dev group
-pins pytest with no asyncio_mode, so an async test here would be
-collected, skipped with a warning, and silently pass.
+pins pytest with no asyncio_mode, so an async test here would fail
+as not natively supported.
 """
 
 from musicbot import library_browse

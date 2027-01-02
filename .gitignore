@@ -15,9 +15,8 @@ backup
 .venv
 .superpowers/
 
-# Session handoff documents - see CLAUDE.md's "Workflow" section. Local
-# to one machine's working sessions, so the directory is tracked and its
-# contents are not.
+# Session handoff documents. Local to one machine's working sessions,
+# so the directory is tracked and its contents are not.
 /handoffs/*
 !/handoffs/.gitkeep
 

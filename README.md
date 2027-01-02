@@ -23,7 +23,7 @@ A Discord music bot written in Python with support for Youtube, SoundCloud, Spot
   - Note: Limited to 50 playlist items without API
 * Last.fm (optional) - https://www.last.fm/api/account/create
   - API Key
-  - Only used for artist/album listener counts and tags in `d!library browse`
+  - Only used for artist/album listener counts and tags, and fallback album cover art, in `d!library browse`
 
 Obtained keys must be entered into the ```.env``` file as environment variables
 
@@ -52,7 +52,7 @@ Install `ffmpeg` and `libopus` packages.
 Button play plugin:
 * Set emoji with the setting command to enable this feature
 * Emote must be available for bot
-* Needs Manage Message permissions
+* Needs the Add Reactions and Read Message History permissions; with Manage Messages it also removes the reaction of a member who clicks the button while in a voice channel
 * With a command channel set, the button is offered only under links posted in that channel
 
 <a id="custom-cookies"></a>
@@ -215,7 +215,7 @@ Requires `ENABLE_LOCAL_LIBRARY=True` and `MUSIC_LIBRARY_PATH` set to a folder la
 
 Artists, albums and songs are marked with 👤, 💿 and 🎵 respectively, both in the search results and throughout the browser.
 
-`d!library browse`'s artist and album screens show cover art alongside statistics about the selection. Track/album counts, total runtime, years, formats and stream quality come from your own files and are always shown; listener counts and tags are added when Last.fm/Spotify are configured (both optional - the browser works without either); album screens also show Spotify popularity. Cover art comes from artwork embedded in the audio files themselves, falling back to Spotify and Last.fm.
+`d!library browse`'s artist and album screens show cover art alongside statistics about the selection. Track/album counts, total runtime, years, formats and stream quality come from your own files and are always shown; listener counts and tags are added when Last.fm/Spotify are configured (both optional - the browser works without either); album screens also show Spotify popularity. Album cover art comes from artwork embedded in the audio files, falling back to Spotify and Last.fm; an artist's image comes from Spotify or Last.fm only.
 
 ```
 d!library search (query) / d!lib search (query)
@@ -259,7 +259,7 @@ d!settings / d!setting / d!set
     - `d!setting default_volume [value]`
     - `d!setting vc_timeout [value]`
     - `d!setting announce_songs [value]`
-* Administrators only
+* Anyone can list the settings. Changing or resetting one: server administrators and the application owner only (being listed in `EXTRA_OWNERS` is not enough)
 
 ```
 d!connect / d!c / d!cc
@@ -325,7 +325,7 @@ d!guild_whitelist / d!gw
 * Owner only. Manages the guilds the bot may stay in; use it instead of the `GUILD_WHITELIST` environment variable.
     - `d!guild_whitelist show` / `d!gw show`: lists the whitelisted guilds
     - `d!guild_whitelist add (guild id)` / `d!gw add (guild id)`: adds a guild
-    - `d!guild_whitelist remove (guild id)` / `d!gw remove (guild id)`: removes a guild (the bot leaves it)
+    - `d!guild_whitelist remove (guild id)` / `d!gw remove (guild id)`: removes a guild (the bot leaves it, unless it was the last one: an empty whitelist is disabled and admits every guild)
 
 ```
 d!help [command]

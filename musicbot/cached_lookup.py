@@ -125,8 +125,9 @@ class CachedLookup(Generic[K, V]):
       A transient failure is deliberately not cached as a result, but
       retrying it on every lookup would make a persistently broken
       backend (bad credentials, an outage, an unreachable host) pay
-      its full timeout again for each new key, so the key's retries
-      are suppressed for this long.
+      its full timeout again each time the same key is looked up, so
+      that key's retries are suppressed for this long. A new key is
+      still tried.
     - `clock`: monotonic seconds, injectable for tests.
     - `store`: where results are kept; a plain `dict` by default. It is
       used only through `in`, `[]` get, `[]` set and `clear()`, so a
@@ -193,9 +194,9 @@ class CachedLookup(Generic[K, V]):
         result: Optional[V] = None
         try:
             # a timeout/exception is transient and must not be cached
-            # as a permanent "no match" - only a fetched-successfully
-            # outcome (match or genuine no-match) is worth remembering
-            # for the rest of the process's lifetime
+            # as a "no match" - only a fetched-successfully outcome
+            # (match or genuine no-match) is worth remembering until
+            # clear() or the store evicts it
             try:
                 result = await asyncio.wait_for(
                     self._backend(key), timeout=self._timeout
