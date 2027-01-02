@@ -2,6 +2,8 @@
 
 **Admission**: the decision whether a request - a command, a player button click, a pick, or a reaction - may act now, and, for one that may bring the bot into voice, the join that follows it. A refused request does nothing; a join happens only after every check has admitted it.
 
+**Auto-join**: the voice join the bot makes by itself when it starts serving a guild, at startup or on joining the guild, into the guild's start voice channel, or its first voice channel when that is not set or no longer exists. It is made only for a guild whose voice timeout is off, and never when auto-joining is disabled for the whole bot. No member requests it, so admission plays no part in it. It connects a bot that is out of voice and never moves one that is in voice.
+
 **Enrichment**: what is known about an artist or album beyond the library index itself: online listener counts, popularity and community tags, and cover art from the web or the files' embedded artwork. A browse screen draws without it and fills it in when it arrives.
 
 **Extraction lane** - one of the loader's dedicated extraction workers: the *preload lane* serves only preloads, so playback never waits behind a user-requested load in the *load lane*.
