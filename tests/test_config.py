@@ -608,7 +608,8 @@ def test_no_language_file_string_holds_a_literal_d_bang():
 
 class TestEnsureSqliteParent:
     """sqlite will not create a missing parent directory, and the
-    default database now lives in data/."""
+    database that .env.sample and docker-compose.yaml configure lives in
+    data/."""
 
     def test_creates_a_missing_directory(self, tmp_path, monkeypatch):
         monkeypatch.chdir(tmp_path)

@@ -25,8 +25,8 @@ def run(coro):
 
     The tests are synchronous functions running their coroutine through
     asyncio.run(): the dev group pins pytest with no asyncio_mode and no
-    pytest-asyncio, so an async test would be collected, skipped with a
-    warning, and silently pass.
+    pytest-asyncio, so an async test would fail as not natively
+    supported.
     """
     # bounded, so a waiter left unresolved fails the test, not the run
     return asyncio.run(asyncio.wait_for(coro, timeout=5))
