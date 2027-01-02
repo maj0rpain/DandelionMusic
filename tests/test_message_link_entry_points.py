@@ -16,6 +16,7 @@ from controller_helpers import (
     _fake_ffmpeg,
     _no_idle_timer,
     _run,
+    _run_while_playing,
     _song,
     command_ctx,
 )
@@ -26,13 +27,14 @@ from discord_fakes import (
     make_bot,
     shared_cog,
 )
-from helpers import run
+from helpers import assert_logged_with_traceback, run
 from message_link_fakes import (
     FOREIGN_LINK,
     GUILD_ID,
     LINK,
     LinkChannel,
     LinkMember,
+    LinkThread,
     CountingThread,
     admitted_pair,
     perms,
@@ -213,6 +215,78 @@ def test_playlist_add_song_saves_an_allowed_link(
     assert admitted(loads) == [(LINK, LINK)]
     assert len(saved) == 1
     assert sent == [config.PLAYLIST_UPDATED]
+
+
+YOUTUBE = "https://www.youtube.com/watch?v=aaaaaaaaaaa"
+
+
+def load_playlist(controller, monkeypatch, urls, channel):
+    """Runs `d!playlist load` on a playlist of `urls`, for a member of a
+    guild whose every channel is `channel`, while a track is playing.
+    Returns the replies and the songs it queued."""
+    contents = playlists.PlaylistContents(
+        playlists.PlaylistRef(str(GUILD_ID), "mix"),
+        [playlists.PlaylistEntry(url, "saved") for url in urls],
+    )
+
+    async def get(*_args):
+        return contents
+
+    monkeypatch.setattr(playlists, "get", get)
+    controller.guild.get_channel_or_thread = lambda _id: channel
+    ctx, sent = command_ctx(controller)
+    ctx.author = LinkMember(guild=controller.guild)
+    _run_while_playing(
+        controller,
+        lambda: Music._playlist_load.callback(shared_cog(Music), ctx, "mix"),
+    )
+    return sent, controller.queued_songs()
+
+
+def test_playlist_load_gates_each_message_link_once_for_the_loading_member(
+    controller, monkeypatch
+):
+    links = [f"{LINK}#attachment=9", f"{LINK}#attachment=10"]
+    lookups = []
+    _sent, songs = load_playlist(
+        controller,
+        monkeypatch,
+        links,
+        channel=CountingThread(lookups, private=True),
+    )
+    assert [s.webpage_url for s in songs] == links
+    assert [admitted_pair(s.checked_track) for s in songs] == [
+        (link, link) for link in links
+    ]
+    assert lookups == [LinkMember.id] * 2
+
+
+def test_playlist_load_queues_a_refused_entry_unchecked_and_silently(
+    controller, monkeypatch
+):
+    sent, songs = load_playlist(
+        controller, monkeypatch, [FOREIGN_LINK, LINK], channel=LinkChannel()
+    )
+    assert [(s.webpage_url, s.checked_track is None) for s in songs] == [
+        (FOREIGN_LINK, True),
+        (LINK, False),
+    ]
+    assert sent == [config.SONGINFO_PLAYLIST_QUEUED]
+
+
+def test_playlist_load_logs_an_entry_whose_check_fails_and_queues_the_rest(
+    controller, monkeypatch, capsys
+):
+    thread = LinkThread(private=True, joined_error=TimeoutError("stalled"))
+    sent, songs = load_playlist(
+        controller, monkeypatch, [LINK, YOUTUBE], channel=thread
+    )
+    assert [(s.webpage_url, s.checked_track) for s in songs] == [
+        (LINK, None),
+        (YOUTUBE, None),
+    ]
+    assert sent == [config.SONGINFO_PLAYLIST_QUEUED]
+    assert_logged_with_traceback(capsys.readouterr().err, LINK)
 
 
 class PluginController:

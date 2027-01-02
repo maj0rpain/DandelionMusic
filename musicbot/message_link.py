@@ -9,7 +9,9 @@ level (only `SongError` is imported inside the check).
 """
 
 import re
+import sys
 from dataclasses import dataclass, field
+from traceback import print_exc
 from typing import NamedTuple, Optional
 from urllib.parse import urlparse
 
@@ -121,6 +123,26 @@ async def gate_or_refuse(track: str, ctx):
         return await check_message_link(track, ctx.guild, ctx.author)
     except SongError as e:
         await ctx.send(str(e))
+        return None
+
+
+async def check_saved_link(link: str, ctx) -> Optional[CheckedTrack]:
+    """Runs the gate on a saved playlist's message link, for
+    `ctx.author` in `ctx.guild`: its `CheckedTrack`, or None, with no
+    reply, when the gate refuses it. A check that fails any other way is
+    logged and counts as refused, so that one entry never costs the rest
+    of the playlist."""
+    from musicbot.loader import SongError
+
+    try:
+        return await check_message_link(link, ctx.guild, ctx.author)
+    except SongError:
+        return None
+    except Exception:
+        print(
+            f"Could not check the saved message link {link}:", file=sys.stderr
+        )
+        print_exc(file=sys.stderr)
         return None
 
 

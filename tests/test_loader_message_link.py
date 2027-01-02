@@ -383,20 +383,60 @@ def test_preload_of_an_attachment_with_no_checked_track_never_fetches(
     assert client.made == []
 
 
-def test_playlist_add_song_saves_nothing_for_a_message_with_nothing_playable(
-    client, pool_hop, monkeypatch
-):
-    saves = []
+def _playlist_command(monkeypatch, name, operation, *args, queued=()):
+    """Runs the `d!playlist` command `name` for a member who can read
+    the message, with `queued` in the queue and the `playlists` function
+    `operation` faked. Returns its replies and the (url, title) of each
+    entry it stored."""
+    stored = []
 
-    async def add_songs(*args):
-        saves.append(args)
+    async def store(_factory, _ref, entries):
+        stored.extend((e.url, e.title) for e in entries)
 
-    monkeypatch.setattr(playlists, "add_songs", add_songs)
-    FakeHTTPClient.attachments = discord_attachments("cover.png")
+    monkeypatch.setattr(playlists, operation, store)
     ctx = RecordingCtx(types.SimpleNamespace(DbSession=object()))
     ctx.guild = LinkGuild([LinkChannel()])
     ctx.author = LinkMember()
-    command = command_of(Music, "playlist add_song")
-    run(command.callback(shared_cog(Music), ctx, "mine", LINK))
-    assert [str(m) for m in ctx.sent] == [config.SONGINFO_UNSUPPORTED]
-    assert saves == []
+    ctx.audiocontroller = types.SimpleNamespace(queued_songs=lambda: queued)
+    command = command_of(Music, f"playlist {name}")
+    run(command.callback(shared_cog(Music), ctx, "mine", *args))
+    return [str(m) for m in ctx.sent], stored
+
+
+def test_playlist_add_song_saves_nothing_for_a_message_with_nothing_playable(
+    client, pool_hop, monkeypatch
+):
+    FakeHTTPClient.attachments = discord_attachments("cover.png")
+    sent, stored = _playlist_command(
+        monkeypatch, "add_song", "add_songs", LINK
+    )
+    assert sent == [config.SONGINFO_UNSUPPORTED]
+    assert stored == []
+
+
+def test_playlist_add_song_stores_each_playable_attachments_link(
+    client, pool_hop, monkeypatch
+):
+    FakeHTTPClient.attachments = discord_attachments(
+        "a.mp3", "cover.png", "c.flac"
+    )
+    sent, stored = _playlist_command(
+        monkeypatch, "add_song", "add_songs", LINK
+    )
+    assert stored == [
+        (f"{LINK}#attachment=9", "a.mp3"),
+        (f"{LINK}#attachment=11", "c.flac"),
+    ]
+    assert sent == [config.PLAYLIST_UPDATED]
+
+
+def test_playlist_save_stores_a_queued_attachment_songs_link(
+    client, pool_hop, follower, monkeypatch
+):
+    song, _ = _queued()
+    assert run(loader.preload(song)) is Preload.EXTRACTED
+    sent, stored = _playlist_command(
+        monkeypatch, "save", "save", queued=(song,)
+    )
+    assert stored == [(PAGE, "b.mp3")]
+    assert sent == [config.PLAYLIST_SAVED_MESSAGE]
