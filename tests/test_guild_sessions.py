@@ -369,6 +369,8 @@ def run_reset(guild, channel):
             guild=guild,
             defer=defer,
             send=send,
+            # the text channel d!reset is typed in
+            channel=types.SimpleNamespace(id=2),
             author=types.SimpleNamespace(
                 voice=types.SimpleNamespace(channel=channel)
             ),
