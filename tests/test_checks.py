@@ -19,7 +19,7 @@ from musicbot.commands.library import Library, queue_songs
 from musicbot.views import MusicButton
 from musicbot.commands.music import Music
 from musicbot import admission
-from musicbot.utils import (
+from musicbot.admission import (
     CheckError,
     dj_check,
     get_audiocontroller,
@@ -43,6 +43,7 @@ from discord_fakes import (
     run_command_checks,
 )
 from helpers import run
+from library_fakes import library_index
 
 
 def make_ctx(bot, guild=None, author_id=1):
@@ -266,8 +267,9 @@ class TestMusicBeforeInvoke:
     ],
 )
 def test_commands_outside_the_music_cog_that_join_keep_joining(cog, name):
-    """d!connect and d!reset join voice, and so do picks from the
-    library views, whose context is the command that opened them."""
+    """d!connect and d!reset join voice. The library rows show only that
+    the marker classifies those commands as joining: a pick from their
+    views is admitted in the click's own context and never reads it."""
     guild = VoiceGuild()
     ctx = voice_ctx(guild, guild.channel("a"))
     ctx.command = command_of(cog, name)
@@ -328,7 +330,11 @@ def test_a_failed_join_from_the_library_says_so():
         ),
         edit_original_response=edit_original_response,
     )
-    run(queue_songs(interaction, [("A", "B", "c.mp3")], "browse"))
+    run(
+        queue_songs(
+            interaction, library_index({}), [("A", "B", "c.mp3")], "browse"
+        )
+    )
     assert replies == ["Queueing...", config.VOICE_CONNECT_FAILED]
     assert guild.events == [("connect", "a")]
 

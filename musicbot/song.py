@@ -1,32 +1,25 @@
 from __future__ import annotations
 import datetime
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, List, Optional, Union
+from typing import TYPE_CHECKING, Iterable, List, Optional, Union
 
 import discord
+from discord import Embed
 
 from config import config
 from musicbot.duration import whole_seconds
 from musicbot.truncation import Truncation
-from musicbot.urltext import SiteTypes
+from musicbot.urltext import SiteTypes, bare_url
 
 if TYPE_CHECKING:
-    # type-only: the loader's worker processes import this module, and a
-    # runtime import would load SQLAlchemy and Alembic in each of them
+    # type-only: only annotations use the names, and the loader's worker
+    # processes import this module: a runtime import of the playlists
+    # module would load SQLAlchemy and Alembic in each of them
+    from musicbot.message_link import CheckedTrack
     from musicbot.playlists import SavedEntry
 
 
 class Song:
-    # class-level, so a Song unpickled from a queue backup written
-    # before songs carried a SavedEntry reads as having none
-    saved_entry: Optional[SavedEntry] = None
-    # when the loader extracted this song's stream url; class-level for
-    # the same reason - a song from an old backup reads as unstamped
-    extracted_at: Optional[datetime.datetime] = None
-    # the info dict `yt-dlp --load-info-json` needs to download
-    # the chosen format, for a piped song; class-level likewise
-    download_info: Optional[dict] = None
-
     def __init__(
         self,
         host: SiteTypes,
@@ -46,17 +39,24 @@ class Song:
         self.duration = duration
         self.thumbnail = thumbnail
         self.saved_entry = saved_entry
+        # when the loader extracted this song's stream url
+        self.extracted_at: Optional[datetime.datetime] = None
+        # the info dict `yt-dlp --load-info-json` needs to download
+        # the chosen format, for a piped song
+        self.download_info: Optional[dict] = None
+        # the checked track that queued this song, when it has an
+        # admitted link: what lets preload fetch its message again
+        self.checked_track: Optional[CheckedTrack] = None
 
     @property
     def duration(self) -> Optional[int]:
-        """Whole seconds, or None when unknown. Read through the rule
-        too, so a song restored from an old backup (whose instance dict
-        holds the raw value) reads correctly."""
-        return whole_seconds(self.__dict__.get("duration"))
+        """Whole seconds, or None when unknown."""
+        return self.__dict__["duration"]
 
     @duration.setter
     def duration(self, value: Optional[float]) -> None:
-        self.__dict__["duration"] = whole_seconds(value)
+        # a length that rounds to zero is as unknown as a zero one
+        self.__dict__["duration"] = whole_seconds(value) or None
 
     @property
     def piped(self) -> bool:
@@ -124,6 +124,31 @@ class Song:
         for k, v in data.items():
             if hasattr(self, k) and v:
                 setattr(self, k, v)
+
+
+def songs_embed(title: str, songs: Iterable[Song]) -> Embed:
+    embed = Embed(
+        title=title,
+        color=config.EMBED_COLOR,
+    )
+
+    for counter, song in enumerate(songs, start=1):
+        song_title = song.title or bare_url(song.webpage_url)
+        # file:// isn't a scheme Discord renders as a clickable link -
+        # show plain title text instead of a dead-looking markdown
+        # link (matches Song.format_output()'s handling of this).
+        value = (
+            song_title
+            if song.host == SiteTypes.LOCAL_LIBRARY
+            else "[{}]({})".format(song_title, song.webpage_url)
+        )
+        embed.add_field(
+            name=f"{counter}.",
+            value=value,
+            inline=False,
+        )
+
+    return embed
 
 
 @dataclass

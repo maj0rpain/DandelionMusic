@@ -1,6 +1,5 @@
 """Song: per-track metadata, and how it refers to a saved playlist."""
 
-import pickle
 from datetime import datetime, timezone
 
 import pytest
@@ -9,8 +8,7 @@ from config import config
 
 from musicbot import song as song_module
 from musicbot.playlists import PlaylistRef, SavedEntry
-from musicbot.settings import SavedPlaylist
-from musicbot.song import LoadResult, Song
+from musicbot.song import LoadResult, Song, songs_embed
 from musicbot.urltext import SiteTypes
 
 from helpers import imported_names
@@ -28,44 +26,20 @@ def test_update_with_a_yt_dlp_playlist_name_keeps_the_saved_entry():
     assert song.saved_entry == SavedEntry(PlaylistRef("123", "mix"), URL)
 
 
-def _old_shape_song():
-    # Before PlaylistRef, a Song held its saved playlist's ORM row as
-    # `playlist` and had neither `saved_playlist` nor `extracted_at`.
-    old = Song.__new__(Song)
-    old.__dict__.update(
-        host=SiteTypes.YT_DLP,
-        webpage_url=URL,
-        url=None,
-        title="old track",
-        uploader=None,
-        duration=None,
-        thumbnail=None,
-        playlist=SavedPlaylist(guild_id="123", name="mix", songs_json="[]"),
-    )
-    return old
+def test_a_new_song_has_none_of_the_fields_set_after_it_is_built():
+    song = Song(SiteTypes.YT_DLP, URL)
+
+    assert song.saved_entry is None
+    assert song.extracted_at is None
+    assert song.download_info is None
+    assert song.checked_track is None
 
 
-def test_a_song_pickled_in_the_old_shape_loads_with_no_saved_entry():
-    restored = pickle.loads(pickle.dumps(_old_shape_song()))
-
-    assert restored.title == "old track"
-    assert restored.saved_entry is None
-
-
-def test_a_song_pickled_with_the_two_old_saved_fields_loads_with_no_entry():
-    old = _old_shape_song()
-    old.saved_playlist = PlaylistRef("123", "mix")
-    old.saved_url = URL
-
-    restored = pickle.loads(pickle.dumps(old))
-
-    assert restored.saved_entry is None
-
-
-def test_a_song_pickled_in_the_old_shape_loads_with_no_extraction_stamp():
-    restored = pickle.loads(pickle.dumps(_old_shape_song()))
-
-    assert restored.extracted_at is None
+@pytest.mark.parametrize(
+    "name", ["saved_entry", "extracted_at", "download_info", "checked_track"]
+)
+def test_the_song_class_holds_no_default_for_a_song_field(name):
+    assert not hasattr(Song, name)
 
 
 def test_update_copies_the_extraction_stamp_from_a_fresh_song():
@@ -143,44 +117,11 @@ def test_a_song_with_no_duration_shows_unknown(update):
     assert _duration_field(song) == config.SONGINFO_UNKNOWN
 
 
-def _pickled_with_raw_duration(duration):
-    """A song as an old backup holds it: the raw value is planted
-    straight into the instance dict, bypassing the duration rule."""
-    old = _old_shape_song()
-    old.__dict__["duration"] = duration
-    return pickle.loads(pickle.dumps(old))
-
-
-@pytest.mark.parametrize(
-    "given, stored, shown",
-    [
-        (213.333, 213, "0:03:33"),
-        (None, None, config.SONGINFO_UNKNOWN),
-        (0, None, config.SONGINFO_UNKNOWN),
-    ],
-)
-def test_a_restored_song_reads_its_raw_duration_in_whole_seconds(
-    given, stored, shown
-):
-    restored = _pickled_with_raw_duration(given)
-    assert restored.duration == stored
-    assert type(restored.duration) is type(stored)
-    assert _duration_field(restored) == shown
-
-
 def test_assigning_no_duration_directly_clears_a_known_one():
     song = _song(duration=100)
     song.duration = None
     assert song.duration is None
     assert _duration_field(song) == config.SONGINFO_UNKNOWN
-
-
-def test_update_from_a_restored_song_applies_its_raw_fractional_duration():
-    source = _pickled_with_raw_duration(213.333)
-    song = _song()
-    song.update(source)
-    assert song.duration == 213
-    assert type(song.duration) is int
 
 
 def test_the_constructor_reads_a_zero_duration_as_unknown():
@@ -211,6 +152,28 @@ def test_updating_with_a_missing_duration_keeps_the_stored_one(update):
 )
 def test_every_remote_song_but_a_custom_link_is_piped(host, piped):
     assert Song(host, "https://example.invalid/x").piped is piped
+
+
+def test_songs_embed_numbers_songs_and_links_all_but_local_ones():
+    embed = songs_embed(
+        "Queue",
+        [
+            Song(SiteTypes.YT_DLP, "https://example.com/a", title="A song"),
+            Song(SiteTypes.YT_DLP, "https://example.com/b?x=1"),
+            Song(
+                SiteTypes.LOCAL_LIBRARY,
+                "file:///music/tune.flac",
+                title="A local tune",
+            ),
+        ],
+    )
+
+    assert embed.title == "Queue"
+    assert [(f.name, f.value) for f in embed.fields] == [
+        ("1.", "[A song](https://example.com/a)"),
+        ("2.", "[example.com/b?x=1](https://example.com/b?x=1)"),
+        ("3.", "A local tune"),
+    ]
 
 
 def test_song_imports_playlists_for_type_checking_only():

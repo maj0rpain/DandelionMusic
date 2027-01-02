@@ -12,7 +12,7 @@ import types
 import pytest
 
 from config import config
-from musicbot.admission import RequestKind as K
+from musicbot.admission import CheckError, RequestKind as K
 from musicbot.audiocontroller import RestoreResult
 from musicbot.bot import MusicBot
 from musicbot.commands import music
@@ -20,7 +20,6 @@ from musicbot.commands.music import Music
 from musicbot.loader import SongError
 from musicbot.outcome import EnqueueOutcome, OutcomeKind
 from musicbot.playlist import LoopMode, Playlist
-from musicbot.utils import CheckError
 from discord_fakes import (
     BOTS_ONLY,
     FakeInteraction,
@@ -285,7 +284,7 @@ def test_playlist_load_of_an_unknown_name_does_not_join(monkeypatch):
     assert joins(guild) == []
 
 
-def test_search_with_a_song_error_replies_and_does_not_join(monkeypatch):
+def test_search_with_a_song_error_raises_it_and_does_not_join(monkeypatch):
     async def search_youtube(query, count):
         raise SongError(config.SEARCH_NO_RESULTS)
 
@@ -295,6 +294,7 @@ def test_search_with_a_song_error_replies_and_does_not_join(monkeypatch):
     with pytest.raises(SongError) as info:
         run(Music._search.callback(cog, ctx, query="q"))
     assert str(info.value) == config.SEARCH_NO_RESULTS
+    assert sent == []
     assert joins(guild) == []
 
 
@@ -313,9 +313,7 @@ def search_results(monkeypatch):
         return songs
 
     monkeypatch.setattr(music, "search_youtube", search_youtube)
-    monkeypatch.setattr(
-        music.utils, "songs_embed", lambda title, songs: "embed"
-    )
+    monkeypatch.setattr(music, "songs_embed", lambda title, songs: "embed")
 
 
 def test_a_pick_from_the_search_results_joins_and_plays(monkeypatch):

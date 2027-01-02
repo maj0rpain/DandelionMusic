@@ -6,14 +6,14 @@ connect/move port.
 """
 
 import asyncio
+import sys
 
 import discord
 import pytest
 
 from config import config
 from musicbot import admission
-from musicbot.admission import RequestKind as K
-from musicbot.utils import CheckError
+from musicbot.admission import CheckError, RequestKind as K
 from discord_fakes import (
     BOTS_ONLY,
     ADMISSION_DJ_ROLE,
@@ -25,7 +25,7 @@ from discord_fakes import (
     shared_cog,
     situation,
 )
-from helpers import run
+from helpers import imported_roots, run
 
 NOT_IN_VC = config.USER_NOT_IN_VC_MESSAGE
 NO_PERMS = config.VOICE_PERMISSIONS_MISSING
@@ -436,6 +436,28 @@ def test_a_failed_move_is_refused_and_logged(kind, rule, capsys, no_sleep):
     assert guild.voice_client.channel.name == "a"
 
 
+@pytest.mark.parametrize("bot", [None, BOTS_ONLY], ids=["connect", "move"])
+@pytest.mark.parametrize("lost", ["connect", "speak"])
+def test_a_permission_lost_after_the_check_is_refused_by_enter(lost, bot):
+    guild, ctx = situation(K.JOINING_COMMAND, bot=bot)
+    admitted = run(admission.check(ctx))
+    assert admitted.join_needed
+    setattr(ctx.author.voice.channel.perms, lost, False)
+
+    with pytest.raises(CheckError) as exc:
+        run(admitted.enter())
+
+    assert str(exc.value) == NO_PERMS
+    assert guild.events == []
+
+
+def test_a_move_waits_its_settle_exactly_once(no_sleep):
+    guild, ctx = situation(K.JOINING_COMMAND, bot=BOTS_ONLY)
+    run_request(ctx, K.JOINING_COMMAND)
+    assert guild.events == [("move", "b")]
+    assert no_sleep.count == 1
+
+
 @pytest.mark.parametrize("kind", EVERY, ids=lambda k: k.name)
 def test_no_controller_is_refused_as_not_ready_before_other_checks(kind):
     # a wrong channel and a missing author would refuse otherwise
@@ -506,3 +528,9 @@ def test_command_level_checks_read_the_controller_off_the_context():
     ctx.controllers[guild].is_active = lambda: True
     run(cog.cog_check(ctx))
     assert run(active_only.predicate(ctx)) is True
+
+
+def test_the_module_imports_nothing_from_the_project_at_runtime():
+    # `config` is allowed; "the project" is the musicbot package
+    allowed = sys.stdlib_module_names | {"discord", "config"}
+    assert imported_roots(admission, skip_type_checking=True) <= allowed

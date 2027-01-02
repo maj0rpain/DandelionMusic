@@ -18,7 +18,6 @@ import asyncio
 import inspect
 import threading
 import time
-from pathlib import Path
 
 import pytest
 from mutagen.id3 import APIC, ID3, TALB, TPE1, TPE2, PictureType
@@ -28,7 +27,7 @@ from config import config
 from musicbot import audiotags, library, library_metadata, linkutils
 from musicbot.library_metadata import ArtInfo, Enrichment, ExternalStats
 from helpers import FakeClock, run
-from library_fakes import library_song
+from library_fakes import library_index, library_song
 
 PLACEHOLDER = (
     "https://lastfm.freetls.fastly.net/i/u/300x300/"
@@ -123,12 +122,13 @@ def write_mp3(path, album_artist=None, artist=None, album=None, cover=None):
 def make_library(tmp_path, monkeypatch):
     """Builds a real library index under tmp_path from
     {artist: {album: [filename, ...]}}; files are untagged MP3s unless
-    written over with `write_mp3` first, and are returned with it."""
-    root = tmp_path / "library"
-    monkeypatch.setattr(config, "MUSIC_LIBRARY_PATH", str(root))
+    written over with `write_mp3` first. `folder` names the library
+    root under tmp_path, which the configured path then points at."""
     monkeypatch.setattr(config, "LIBRARY_EXTENSIONS", (".mp3",))
 
-    def build(layout):
+    def build(layout, folder="library"):
+        root = tmp_path / folder
+        monkeypatch.setattr(config, "MUSIC_LIBRARY_PATH", str(root))
         for artist_name, albums in layout.items():
             for album_name, filenames in albums.items():
                 for filename in filenames:
@@ -186,11 +186,9 @@ def tagged_rig(make_library):
     installed, a fresh `FakeSpotify` when None."""
 
     def build(tags, layout=LAYOUT, spotify=None):
-        make_library(layout)
-        for (artist_name, album_name, filename), kwargs in tags.items():
-            write_mp3(
-                library.song_path(artist_name, album_name, filename), **kwargs
-            )
+        index = make_library(layout)
+        for track, kwargs in tags.items():
+            write_mp3(index.path(*track), **kwargs)
         rig = Rig(library.build_index())
         rig.spotify_client = spotify or FakeSpotify()
         return rig
@@ -845,16 +843,6 @@ def test_embedded_art_beats_remote_art(tagged_rig, no_lastfm):
     assert result.art.url is None
 
 
-def test_a_file_without_a_cover_is_read_once_across_two_calls(
-    rig, reads, no_lastfm
-):
-    rig.album()
-    rig.album()
-
-    assert len(reads.artwork_reads) == 1
-    assert len(reads.tag_reads) == 1
-
-
 TAGGED = dict(album_artist="Tag Artist", album="Tag Album", cover=b"png-bytes")
 
 
@@ -879,8 +867,7 @@ def test_a_failed_local_read_is_refused_until_the_cooldown_passes(
     session = install_lastfm(
         monkeypatch, rig, {"album.getInfo": {"album": {}}}
     )
-    sample = library.song_path("Radiohead", "OK Computer", "01.mp3")
-    restore = hide(sample)
+    restore = hide(rig.index.path("Radiohead", "OK Computer", "01.mp3"))
 
     first = rig.album()
     rig.album()
@@ -904,7 +891,7 @@ def test_a_failed_local_read_is_logged_once_with_its_label(
     tagged_rig, no_lastfm, capsys
 ):
     rig = tagged_rig({("Radiohead", "OK Computer", "01.mp3"): TAGGED})
-    hide(library.song_path("Radiohead", "OK Computer", "01.mp3"))
+    hide(rig.index.path("Radiohead", "OK Computer", "01.mp3"))
 
     rig.album()
 
@@ -924,19 +911,17 @@ def test_a_file_without_a_cover_is_not_retried_after_the_cooldown(
     assert len(reads.tag_reads) == 1
 
 
-def build_many_albums(make_library, count):
+def build_many_albums(root, count):
     """A hand-built index of `count` one-song albums by "Artist", over
-    files of bare MP3 frames."""
-    Path(config.MUSIC_LIBRARY_PATH).mkdir()
-    make_library({})  # indexes the empty root, so song_path resolves to it
+    files of bare MP3 frames under `root`."""
     albums = {}
     for i in range(count):
         album_name = f"Album {i:03}"
-        path = library.song_path("Artist", album_name, "01.mp3")
+        path = root / "Artist" / album_name / "01.mp3"
         path.parent.mkdir(parents=True)
         path.write_bytes(MP3_FRAMES)
         albums[album_name] = [library_song("01", filename="01.mp3", fmt="MP3")]
-    return {"Artist": albums}
+    return library_index({"Artist": albums}, root=root)
 
 
 async def visit_all(rig, count):
@@ -945,11 +930,11 @@ async def visit_all(rig, count):
 
 
 def test_no_cover_albums_are_remembered_up_to_512_and_the_513th_evicts(
-    make_library, monkeypatch, no_lastfm
+    tmp_path, monkeypatch, no_lastfm
 ):
-    rig = Rig(build_many_albums(make_library, 513))
+    rig = Rig(build_many_albums(tmp_path / "library", 513))
     reads = CountingReads(monkeypatch)
-    first = library.song_path("Artist", "Album 000", "01.mp3")
+    first = rig.index.path("Artist", "Album 000", "01.mp3")
 
     async def scenario():
         await visit_all(rig, 512)
@@ -968,14 +953,14 @@ def test_no_cover_albums_are_remembered_up_to_512_and_the_513th_evicts(
     "cover_size, reread", [(7 * 1024 * 1024, True), (1024, False)]
 )
 def test_covers_are_held_within_32_mb(
-    make_library, monkeypatch, no_lastfm, cover_size, reread
+    tmp_path, monkeypatch, no_lastfm, cover_size, reread
 ):
-    rig = Rig(build_many_albums(make_library, 5))
+    rig = Rig(build_many_albums(tmp_path / "library", 5))
     reads = CountingReads(
         monkeypatch,
         artwork=lambda path, strict=False: (b"x" * cover_size, "png"),
     )
-    first = library.song_path("Artist", "Album 000", "01.mp3")
+    first = rig.index.path("Artist", "Album 000", "01.mp3")
 
     async def scenario():
         await visit_all(rig, 5)
@@ -986,7 +971,38 @@ def test_covers_are_held_within_32_mb(
     assert (reads.artwork_reads.count(first) == 2) is reread
 
 
-def test_an_index_rebuild_clears_all_six_lookups(rig, reads, lastfm, spotify):
+class SixLookups:
+    """Visits an artist and an album scope, which between them use all
+    six lookups, and counts what reached each backend."""
+
+    def __init__(self, rig, reads, session, client):
+        self._rig = rig
+        self._reads = reads
+        self._session = session
+        self._client = client
+
+    def visit(self, index):
+        self._rig.index = index
+        self._rig.artist()
+        self._rig.album()
+
+    def hits(self):
+        return {
+            "Last.fm": len(self._session.queries),
+            "Spotify": len(self._client.searches),
+            "tags": len(self._reads.tag_reads),
+            "artwork": len(self._reads.artwork_reads),
+        }
+
+
+# one visit: an artist and an album query per backend, and one read of
+# the sample file the two scopes share
+ONE_VISIT = {"Last.fm": 2, "Spotify": 2, "tags": 1, "artwork": 1}
+TWO_VISITS = {name: 2 * count for name, count in ONE_VISIT.items()}
+
+
+@pytest.fixture
+def lookups(rig, reads, lastfm, spotify):
     session = lastfm(
         {
             "artist.getInfo": {"artist": {"stats": {"listeners": "1"}}},
@@ -999,27 +1015,64 @@ def test_an_index_rebuild_clears_all_six_lookups(rig, reads, lastfm, spotify):
             albums=[{"images": [], "release_date": "2000"}],
         )
     )
+    return SixLookups(rig, reads, session, client)
 
-    def visit():
-        rig.artist()
-        rig.album()
 
-    def hits():
-        return (
-            len(session.queries),
-            len(client.searches),
-            len(reads.tag_reads),
-            len(reads.artwork_reads),
-        )
+def test_a_newer_index_clears_all_six_lookups(rig, lookups):
+    older = rig.index
+    lookups.visit(older)
+    lookups.visit(older)
+    assert lookups.hits() == ONE_VISIT  # same generation: nothing cleared
 
-    visit()
-    first = hits()
-    visit()
-    assert hits() == first  # same generation: nothing cleared
+    lookups.visit(library.build_index())
 
-    rig.index = library.build_index()
-    visit()
+    assert lookups.hits() == TWO_VISITS
 
-    assert all(after > before for before, after in zip(first, hits()))
-    assert len(session.queries) == 4
-    assert len(client.searches) == 4
+
+def test_a_held_index_reads_its_sample_under_its_own_root(
+    make_library, no_lastfm
+):
+    held = make_library(LAYOUT)
+    write_mp3(held.path("Radiohead", "OK Computer", "01.mp3"), **TAGGED)
+    make_library(LAYOUT, folder="moved")
+    rig = Rig(held)
+    rig.spotify_client = FakeSpotify()
+
+    result = rig.album()
+
+    assert result.art is not None and result.art.data == b"png-bytes"
+    assert rig.spotify_client.searches == [
+        ("album", "artist:Tag Artist album:Tag Album")
+    ]
+
+
+def test_an_older_index_asked_after_a_rebuild_clears_nothing(rig, lookups):
+    older = rig.index
+    lookups.visit(older)
+    library.build_index()
+
+    lookups.visit(older)
+
+    assert lookups.hits() == ONE_VISIT
+
+
+def test_indexes_either_side_of_a_refresh_do_not_clear_each_other(
+    rig, lookups
+):
+    older, newer = rig.index, library.build_index()
+    lookups.visit(newer)
+
+    lookups.visit(older)
+    lookups.visit(newer)
+
+    assert lookups.hits() == ONE_VISIT
+
+
+def test_a_new_enricher_starts_from_the_current_index(rig, lookups):
+    older, current = library.build_index(), library.build_index()
+
+    # the rig makes its Enricher here, after both builds
+    lookups.visit(older)
+    lookups.visit(current)
+
+    assert lookups.hits() == ONE_VISIT

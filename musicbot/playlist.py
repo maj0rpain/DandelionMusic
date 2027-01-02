@@ -1,13 +1,16 @@
 import random
-from typing import Optional
+from typing import TYPE_CHECKING, Optional
 from collections import deque
 from enum import StrEnum
 
 from discord import Embed
 
 from config import config
-from musicbot.song import Song
-from musicbot.utils import songs_embed
+from musicbot.song import Song, songs_embed
+
+if TYPE_CHECKING:
+    # type-only: queue_backup imports LoopMode and Playlist from here
+    from musicbot.queue_backup import RestoredQueue
 
 LoopMode = StrEnum("LoopMode", config.get_dict("LoopMode"))
 LoopState = StrEnum("LoopState", config.get_dict("LoopState"))
@@ -133,6 +136,14 @@ class Playlist:
             first = self.playque.popleft()
             self.playque.clear()
             self.playque.appendleft(first)
+
+    def replace_with(self, restored: "RestoredQueue"):
+        """Replaces the queue, the play history, the track names and
+        the loop mode with the restored ones, keeping this object."""
+        self.playque = deque(restored.queue)
+        self.playhistory = deque(restored.history)
+        self.trackname_history = deque(restored.names)
+        self.loop = restored.loop
 
     def _check_and_get(self, index: int) -> Song:
         """Checks if song at `index` can be moved

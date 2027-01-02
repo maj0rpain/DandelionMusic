@@ -76,7 +76,7 @@ def album(tmp_path, monkeypatch):
 
 
 def titles(index):
-    return [song.title for song in index["Artist"]["Album"]]
+    return [song.title for song in index.songs("Artist", "Album")]
 
 
 def test_an_unchanged_tree_is_rebuilt_without_reading_tags(album, reader):
@@ -84,7 +84,9 @@ def test_an_unchanged_tree_is_rebuilt_without_reading_tags(album, reader):
     reader.start_edition("v2")
     second = library.build_index()
     assert reader.reads == []
-    assert second == first
+    assert second.artists() == first.artists()
+    assert second.albums("Artist") == first.albums("Artist")
+    assert second.songs("Artist", "Album") == first.songs("Artist", "Album")
     assert titles(second) == ["01 v1", "02 v1", "03 v1"]
 
 
@@ -123,7 +125,7 @@ def test_a_file_with_some_tag_but_no_title_is_remembered(album, reader):
     reader.start_edition("v2")
     index = library.build_index()
     assert reader.reads == []
-    song = index["Artist"]["Album"][1]
+    song = index.songs("Artist", "Album")[1]
     assert (song.title, song.duration) == ("02", 180)
 
 
@@ -221,9 +223,9 @@ def test_renamed_files_are_read_under_their_new_name(
     assert set(reader.reads) == renamed
     read_again = {
         root / artist / album_name / song.filename
-        for artist, albums in index.items()
-        for album_name, songs in albums.items()
-        for song in songs
+        for artist in index.artists()
+        for album_name in index.albums(artist)
+        for song in index.songs(artist, album_name)
         if song.title.endswith("v2")
     }
     assert read_again == renamed
@@ -282,7 +284,7 @@ def test_a_build_with_no_usable_library_forgets_every_file(
     library.build_index()
     with monkeypatch.context() as patch:
         patch.setattr(config, "MUSIC_LIBRARY_PATH", str(tmp_path / "gone"))
-        assert library.build_index() == {}
+        assert not library.build_index()
     reader.start_edition("v3")
     index = library.build_index()
     assert titles(index) == ["01 v3", "02 v3", "03 v3"]
@@ -290,8 +292,8 @@ def test_a_build_with_no_usable_library_forgets_every_file(
 
 def test_a_build_that_reuses_every_song_raises_the_generation(album, reader):
     library.build_index()
-    before = library.index_generation()
+    before = library.current().generation
     reader.start_edition("v2")
     library.build_index()
     assert reader.reads == []
-    assert library.index_generation() == before + 1
+    assert library.current().generation == before + 1

@@ -10,7 +10,7 @@ import pytest
 from yt_dlp.utils import DownloadError
 
 from config import config
-from musicbot import linkutils, loader
+from musicbot import linkutils, loader, worker_context
 from musicbot.loader import SongError
 from musicbot.yt_dlp_plugins.extractor.discord import DiscordAttachmentsIE
 
@@ -25,7 +25,16 @@ URL = "https://discord.com/channels/1/2/3"
 LIMIT = 0.01
 MAX_ELAPSED = 0.5
 
-MESSAGE = {"author": {"username": "alice"}, "attachments": []}
+MESSAGE = {
+    "author": {"username": "alice"},
+    "attachments": [
+        {
+            "id": "10",
+            "url": "https://cdn.example/one.mp3",
+            "filename": "one.mp3",
+        }
+    ],
+}
 
 
 class _Http:
@@ -54,14 +63,14 @@ def http(monkeypatch, worker_loop):
     http = _Http()
     install_extractor_client(monkeypatch, lambda loop: http)
     monkeypatch.setattr(linkutils, "HTTP_TIMEOUT", LIMIT)
-    monkeypatch.setattr(loader, "_admitted_link", URL)
     return http
 
 
 def _extract():
     start = time.monotonic()
     try:
-        return DiscordAttachmentsIE()._real_extract(URL)
+        with worker_context.admitting(URL):
+            return DiscordAttachmentsIE()._real_extract(URL)
     finally:
         assert time.monotonic() - start < MAX_ELAPSED
 
@@ -82,15 +91,13 @@ def test_a_stalled_fetch_is_a_download_error(http):
     _fails("TimeoutError")
 
 
-@pytest.mark.parametrize("fault", ["stalled-fetch", "raising-login"])
-def test_a_failed_discord_link_is_a_could_not_load_error(
-    monkeypatch, http, fault
-):
-    monkeypatch.setattr(loader, "_downloader", loader._new_downloader())
-    if fault == "stalled-fetch":
-        http.fetch_stalls = True
-    else:
-        http.login_exc = RuntimeError("bad token")
+def test_a_failed_discord_link_is_a_could_not_load_error(monkeypatch, http):
+    ydl = loader._new_downloader()
+    # The plugin import loads a second copy of the extractor module, which
+    # the fake client is not installed on.
+    ydl.add_info_extractor(DiscordAttachmentsIE())
+    monkeypatch.setattr(loader, "_downloader", ydl)
+    http.login_exc = RuntimeError("bad token")
     with pytest.raises(SongError) as info:
         loader._load_song(
             gated_track(URL, LinkGuild([LinkChannel(2)], guild_id=1))

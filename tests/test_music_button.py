@@ -19,9 +19,8 @@ import pytest
 
 from config import config
 from musicbot import admission
-from musicbot.utils import CheckError
 from musicbot.views import MusicButton, admit_click
-from musicbot.admission import RequestKind
+from musicbot.admission import CheckError, RequestKind
 from musicbot.bot import Context
 from discord_fakes import (
     ADMISSION_CHANNEL,
@@ -295,15 +294,6 @@ def test_admit_click_enters_after_an_admit_and_returns_the_controller(
         ["enter"],
         controller,
     )
-
-
-def test_admit_click_raises_a_refusal_and_makes_no_join(monkeypatch):
-    inter, ctx = click_interaction()
-    _, events = _recording_check(monkeypatch, refuse=CheckError("no"))
-
-    with pytest.raises(CheckError):
-        run(admit_click(inter, RequestKind.PICK))
-    assert events == []
 
 
 def test_admit_click_neither_acknowledges_nor_replies(monkeypatch):

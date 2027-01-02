@@ -5,6 +5,7 @@ from itertools import islice
 from traceback import print_exc
 from typing import (
     TYPE_CHECKING,
+    Awaitable,
     Callable,
     Coroutine,
     Iterable,
@@ -18,7 +19,7 @@ from typing import (
 import discord
 from config import config
 
-from musicbot import library, loader, playlists, utils
+from musicbot import admission, library, loader, playlists
 from musicbot.audio_source import open_source
 from musicbot.outcome import BatchReport, EnqueueOutcome, OutcomeKind
 from musicbot.song import Song
@@ -26,12 +27,76 @@ from musicbot.message_link import CheckedTrack
 from musicbot.panel_snapshot import PanelSnapshot
 from musicbot.playback import Playback, PlaybackState
 from musicbot.playlist import Playlist, LoopMode, LoopState
-from musicbot.utils import asset
-from pathlib import Path
-import pickle
+from musicbot.queue_backup import BackupUnreadable, QueueBackup
 from enum import Enum, auto
 
 _T = TypeVar("_T")
+
+# beside the musicbot package. Not from sys.argv[0]: under
+# `python -m musicbot` that is musicbot/__main__.py by the time this
+# module is imported
+ASSETS_PATH = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "assets"
+)
+
+
+def asset(name: str) -> str:
+    return os.path.join(ASSETS_PATH, name)
+
+
+class Timer:
+    def __init__(self, callback: Callable[[], Awaitable]):
+        self._callback = callback
+        self._task = None
+
+    async def _job(self):
+        task = asyncio.current_task()
+        await asyncio.sleep(config.VC_TIMEOUT)
+        try:
+            await self._callback()
+        finally:
+            # start(restart=True) may have already replaced self._task
+            # with a new job while this one was being cancelled; only
+            # clear it if it's still ours to clear
+            if self._task is task:
+                self._task = None
+
+    # we need event loop here
+    async def start(self, restart=False):
+        if self._task:
+            if restart:
+                self._task.cancel()
+            else:
+                return
+        self._task = asyncio.create_task(self._job())
+
+    def cancel(self):
+        """Drop the pending timeout.
+
+        Never cancels the task it is running inside. The inactivity
+        path is _job -> timeout_handler() -> udisconnect(), and
+        udisconnect() cancels this timer partway through its teardown -
+        so self._task is the *current* task there. Cancelling it raised
+        CancelledError at udisconnect()'s next await, which is inside
+        the disconnect announcement, and `except Exception` does not
+        catch it (CancelledError is a BaseException since 3.8) - so
+        voice_client.disconnect() never ran and the bot stayed sitting
+        in the channel after every inactivity timeout. By that point
+        the timer has already fired and there is nothing pending to
+        cancel; only clearing the reference matters."""
+        # current_task() before dropping the reference, and tolerant
+        # of there being no running loop: it raises RuntimeError off
+        # the loop, which would otherwise clear self._task while
+        # leaving the real task alive and still due to fire. No caller
+        # does that today: discord.py's audio thread only hops to the
+        # loop, and skip() and add_task() are loop-only.
+        try:
+            current = asyncio.current_task()
+        except RuntimeError:
+            current = None
+        task, self._task = self._task, None
+        if task is not None and task is not current:
+            task.cancel()
 
 
 # avoiding circular import
@@ -56,6 +121,7 @@ class AudioController(object):
     Attributes:
         bot: The instance of the bot that will be playing the music.
         playlist: A Playlist object that stores the history and queue of songs.
+        backup: The guild's QueueBackup, which saves and loads the playlist.
         current_song: A Song object that stores details of the current song.
         guild: The guild in which the Audiocontroller operates.
     """
@@ -66,16 +132,17 @@ class AudioController(object):
         `playback_ended()`."""
         self.bot = bot
         self.panel = panel
+        # assigned once, as Playback holds its bound methods: a restore
+        # fills this playlist in place
         self.playlist = Playlist()
-        self.pickle_file = Path("backup") / f"playlist_{guild.id}.pickle"
-        self.pickle_file.parent.mkdir(parents=True, exist_ok=True)
         self.guild = guild
         self._log_label = f"{guild.name!r} ({guild.id})"
+        self.backup = QueueBackup(guild.id, self._log_label)
 
         sett = bot.sessions.settings(guild)
         self._volume: int = sett.default_volume
 
-        self.timer = utils.Timer(self.timeout_handler)
+        self.timer = Timer(self.timeout_handler)
 
         self.playback = Playback(
             voice_client=lambda: self.guild.voice_client,
@@ -83,14 +150,14 @@ class AudioController(object):
             make_source=lambda song: open_source(
                 song, self.volume, self._log_label
             ),
-            next_track=lambda forced: self.playlist.next(forced),
-            drop_failed=lambda: self.playlist.drop_head(),
+            next_track=self.playlist.next,
+            drop_failed=self.playlist.drop_head,
             clear_queue=self._clear_queue,
             schedule_preload=self._schedule_preload,
             announce=self.panel.announce,
             report_skipped=self.panel.report_skipped,
-            record_history=lambda name: self.playlist.add_name(name),
-            write_backup=self._write_backup,
+            record_history=self.playlist.add_name,
+            write_backup=lambda: self.backup.save(self.playlist),
             queue_is_empty=lambda: not self.playlist,
             spawn=self.add_task,
             timer=self.timer,
@@ -98,7 +165,7 @@ class AudioController(object):
             on_play_failed=lambda: self.udisconnect("playback error"),
             get_loop=lambda: self.bot.loop,
             log_label=self._log_label,
-            connect_timeout=utils.VC_CONNECT_TIMEOUT,
+            connect_timeout=admission.VC_CONNECT_TIMEOUT,
         )
 
         # according to Python documentation, we need
@@ -128,29 +195,6 @@ class AudioController(object):
             print("Unknown error when setting volume:", file=sys.stderr)
             print_exc(file=sys.stderr)
 
-    def _write_backup(self):
-        """Best-effort, atomic backup write; never raises. The previous
-        backup survives any failure."""
-        tmp = self.pickle_file.with_name(self.pickle_file.name + ".tmp")
-        try:
-            with open(tmp, "wb") as f:
-                pickle.dump(self.playlist, f)
-                f.flush()
-                os.fsync(f.fileno())
-            os.replace(tmp, self.pickle_file)
-        except Exception as e:
-            print(
-                f"Playlist backup write failed in guild "
-                f"{self._log_label}: {e!r}",
-                file=sys.stderr,
-            )
-            if not isinstance(e, OSError):
-                print_exc(file=sys.stderr)
-            try:
-                tmp.unlink(missing_ok=True)
-            except Exception:
-                pass
-
     def _humans_present(self) -> bool:
         return not all(m.bot for m in self.guild.voice_client.channel.members)
 
@@ -158,11 +202,6 @@ class AudioController(object):
         self.playlist.loop = LoopMode.OFF
         self.playlist.clear()
         self.playlist.next()
-
-    def load_pickle_playlist(self):
-        if self.pickle_file.exists():
-            with open(self.pickle_file, "rb") as f:
-                self.playlist = pickle.load(f)
 
     def volume_up(self):
         self.set_volume(min(self.volume + 10, 100))
@@ -172,11 +211,12 @@ class AudioController(object):
 
     async def register_voice_channel(self, channel: discord.VoiceChannel):
         """The controller's voice entry point: GuildSessions' auto-join
-        connects through it. GuildSessions is generic over its
-        controller and imports neither discord nor the voice
-        utilities, and its tests fake exactly this method, so the
+        connects or moves the bot through it, by the admission
+        module's connect_to. GuildSessions is generic over its
+        controller and imports neither discord nor the admission
+        module, and its tests fake exactly this method, so the
         auto-join does not inline connect_to."""
-        await utils.connect_to(self.guild, channel)
+        await admission.connect_to(self.guild, channel)
 
     def panel_snapshot(self) -> PanelSnapshot:
         """What the player panel draws: read-only, and inactive when
@@ -250,8 +290,8 @@ class AudioController(object):
         return LoopState.ENABLED
 
     def _queue_changed(self):
-        """Refreshes the backup and the preload after the queue was
-        edited in place."""
+        """Refreshes the queue backup and the preload after the queue
+        was edited in place."""
         self.playback.save_backup()
         self._schedule_preload()
 
@@ -334,8 +374,8 @@ class AudioController(object):
         this request claimed it, else `None`.
 
         A refused request (see _refusal()) places nothing, writes no
-        backup and starts nothing: the result is `None` and the start
-        is the refusal kind.
+        queue backup and starts nothing: the result is `None` and the
+        start is the refusal kind.
 
         Placement happens before the first await, so nothing can slip
         between the request's songs and their slots."""
@@ -388,7 +428,7 @@ class AudioController(object):
         batch: Optional[BatchReport] = None,
     ) -> EnqueueOutcome:
         """Puts `song` directly after the current track, refreshes the
-        backup and starts playing if idle (see is_idle()).
+        queue backup and starts playing if idle (see is_idle()).
         Reports as enqueue() does."""
         index, start = await self._place_and_start(
             lambda: self.playlist.insert_next(song)
@@ -401,8 +441,8 @@ class AudioController(object):
         *,
         batch: Optional[BatchReport] = None,
     ) -> EnqueueOutcome:
-        """Appends `songs` to the queue, refreshes the backup once and
-        starts playing if idle (see is_idle()).
+        """Appends `songs` to the queue, refreshes the queue backup once
+        and starts playing if idle (see is_idle()).
 
         Returns PLAYLIST when it places more than one song or `batch`
         is given, else the single song's outcome."""
@@ -418,7 +458,7 @@ class AudioController(object):
         return self._outcome(placed, first_index, start, batch)
 
     def load_backup(self) -> RestoreResult:
-        """Reloads the playlist backup, starting nothing.
+        """Reloads the queue backup, starting nothing.
 
         Refuses unless idle (see is_idle()), before touching the backup
         or the queue: starting the head over a playing or paused track
@@ -432,14 +472,16 @@ class AudioController(object):
         if not self.is_idle():
             return RestoreResult.REFUSED_WHILE_ACTIVE
         try:
-            self.load_pickle_playlist()
-        except Exception as e:
+            restored = self.backup.load()
+        except BackupUnreadable as e:
             print(
-                f"Playlist backup unreadable in guild "
-                f"{self._log_label}: {e!r}",
+                f"Queue backup unreadable in guild "
+                f"{self._log_label}: {e.__cause__!r}",
                 file=sys.stderr,
             )
             return RestoreResult.BACKUP_UNREADABLE
+        if restored is not None:
+            self.playlist.replace_with(restored)
         if not self.playlist:
             return RestoreResult.NOTHING_TO_RESTORE
         return RestoreResult.READY
@@ -488,9 +530,9 @@ class AudioController(object):
         appended.
 
         For many tracks at once use process_local_tracks() rather than
-        calling this in a loop - pickling here on every call would mean
-        serializing the whole, progressively larger playlist once per
-        track, an O(n^2) blocking write."""
+        calling this in a loop - every call saves the queue backup, so
+        that would mean copying the whole, progressively larger queue
+        on the event loop once per track, O(n^2) work."""
 
         # A failed load raises SongError, which the caller turns into a
         # Discord reply; it still has to leave a trace here.
@@ -710,9 +752,15 @@ class AudioController(object):
         await self.playback.start_idle_timer(restart)
 
     async def udisconnect(self, reason: str):
+        """Stops playback and leaves voice. Returns (or raises what the
+        disconnect raised) once the stop's queue backup write has
+        finished (a failed one is logged)."""
         self._supersede_sweep()
-        async with self.playback.teardown() as had_session:
-            return await self._udisconnect(reason, had_session)
+        try:
+            async with self.playback.teardown() as had_session:
+                return await self._udisconnect(reason, had_session)
+        finally:
+            await self.backup.flush()
 
     async def _udisconnect(self, reason: str, had_session: bool):
         await self.panel.playback_ended()

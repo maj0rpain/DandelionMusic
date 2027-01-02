@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING
 
 import discord
 
+from musicbot.linkutils import ALLOWED_EXTRACTORS
 from musicbot.urltext import ALLOWED_REMOTE_SCHEMES, SiteTypes
 
 if TYPE_CHECKING:
@@ -52,11 +53,13 @@ class ForwardingSource(discord.AudioSource):
 
 def _start_download(download_info: dict):
     """Starts the yt-dlp process that downloads a song's chosen format
-    to its stdout, given `download_info` as JSON on its stdin (no second
-    extraction). Its stderr is the bot's, quiet but for warnings and
-    errors. A write that fails because yt-dlp already exited is
-    swallowed: its stdout then ends empty and the track produces no
-    audio."""
+    to its stdout, given `download_info` as JSON on its stdin. There is
+    no second extraction unless that download fails: yt-dlp then retries
+    from the song's page URL, and `--use-extractors` restricts that
+    fallback to `ALLOWED_EXTRACTORS`. Its stderr is the bot's, quiet but
+    for warnings and errors. A write that fails because yt-dlp already
+    exited is swallowed: its stdout then ends empty and the track
+    produces no audio."""
     process = subprocess.Popen(
         [
             sys.executable,
@@ -64,6 +67,8 @@ def _start_download(download_info: dict):
             "yt_dlp",
             "--quiet",
             "--no-progress",
+            "--use-extractors",
+            ",".join(ALLOWED_EXTRACTORS),
             "--load-info-json",
             "-",
             "-o",
@@ -136,14 +141,7 @@ def _open_direct(song: "Song"):
         # each hop, and hands ffmpeg the final URL. Accepted residual:
         # a server may still redirect ffmpeg's own later request
         # differently from the check (time-of-check/time-of-use), and
-        # the host rule is text-only (no DNS lookup). Transitional
-        # residual (#1406): a custom song restored from a playlist
-        # backup written before this change keeps the typed URL as its
-        # stream URL, and plays it unchecked only while loader.preload
-        # still counts it current: its expire= is beyond
-        # EXPIRY_MARGIN or, with no usable expire=, its extraction
-        # stamp is younger than UNKNOWN_EXPIRY_MAX_AGE. After that,
-        # preload re-loads it through the checked redirect follower.
+        # the host rule is text-only (no DNS lookup).
         protocols = ",".join((*ALLOWED_REMOTE_SCHEMES, "tcp", "tls", "crypto"))
         before_options = (
             f"-protocol_whitelist {protocols} "

@@ -232,6 +232,51 @@ def test_an_expire_beyond_the_margin_is_current(monkeypatch, webpage_url):
     assert run(loader.preload(song)) is Preload.CURRENT
 
 
+CDN_HOSTS = ["cdn.discordapp.com", "media.discordapp.net"]
+
+
+def _signed_until(host, delta):
+    """A stream URL on `host` whose hexadecimal `ex=` is `delta` from
+    now."""
+    return f"https://{host}/a.mp3?ex={int((NOW + delta).timestamp()):x}&is=1"
+
+
+@pytest.mark.parametrize("host", CDN_HOSTS)
+def test_a_discord_signature_beyond_the_margin_is_current(monkeypatch, host):
+    _never_loads(monkeypatch)
+    _clock(monkeypatch)
+    # no extraction stamp: only its ex= can make it current
+    song = _custom(_signed_until(host, 11 * MINUTE))
+    assert run(loader.preload(song)) is Preload.CURRENT
+
+
+@pytest.mark.parametrize("host", CDN_HOSTS)
+@pytest.mark.parametrize("delta", [-MINUTE, 9 * MINUTE])
+def test_a_discord_signature_near_or_past_expiry_is_reextracted(
+    monkeypatch, host, delta
+):
+    calls = _fresh_load(monkeypatch)
+    _clock(monkeypatch)
+    song = _custom(_signed_until(host, delta))
+    song.extracted_at = NOW
+    assert run(loader.preload(song)) is Preload.EXTRACTED
+    assert calls == [URL]
+
+
+@pytest.mark.parametrize(
+    "host", ["stream.invalid", "cdn.discordapp.com.stream.invalid"]
+)
+def test_ex_on_any_other_host_is_not_an_expiry(monkeypatch, host):
+    calls = _fresh_load(monkeypatch)
+    _clock(monkeypatch)
+    fresh = _custom(_signed_until(host, -MINUTE))
+    fresh.extracted_at = NOW
+    assert run(loader.preload(fresh)) is Preload.CURRENT
+    unstamped = _custom(_signed_until(host, 11 * MINUTE))
+    assert run(loader.preload(unstamped)) is Preload.EXTRACTED
+    assert calls == [URL]
+
+
 def test_a_stream_url_with_its_webpage_urls_expire_is_current(monkeypatch):
     _never_loads(monkeypatch)
     _clock(monkeypatch)
@@ -283,6 +328,16 @@ def test_a_custom_link_that_is_its_own_stream_is_current_far_from_expiry(
     _clock(monkeypatch)
     url = _expiring_in(11 * MINUTE)
     assert run(loader.preload(_custom(url, link=url))) is Preload.CURRENT
+
+
+def test_a_custom_song_with_no_stream_and_no_stamp_is_reloaded(monkeypatch):
+    """As the queue backup restores one from a legacy file."""
+    calls = _fresh_load(monkeypatch)
+    _clock(monkeypatch)
+    song = _custom()
+    assert run(loader.preload(song)) is Preload.EXTRACTED
+    assert calls == [URL]
+    assert song.url == "https://s.invalid/new"
 
 
 # integers datetime cannot represent as a date
