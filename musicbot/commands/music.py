@@ -27,7 +27,12 @@ from musicbot.loader import SongError, search_youtube
 from musicbot.playlist import PlaylistError
 from musicbot.linkutils import get_site_type
 from musicbot.urltext import bare_url
-from musicbot.message_link import CheckedTrack, gate_or_refuse
+from musicbot.message_link import (
+    CheckedTrack,
+    check_saved_link,
+    gate_or_refuse,
+    is_message_link,
+)
 from musicbot.views import MusicButton, OwnedView, SimplePaginator
 
 
@@ -174,6 +179,23 @@ def _saved_playlist_error_reply(e: playlists.SavedPlaylistError) -> str:
 
 def _playlist_ref(ctx, name: str) -> playlists.PlaylistRef:
     return playlists.PlaylistRef(str(ctx.guild.id), name)
+
+
+async def _saved_song(
+    ctx, ref: playlists.PlaylistRef, entry: playlists.PlaylistEntry
+) -> Song:
+    """The song a saved playlist's entry queues. A message link's keeps
+    the checked track the gate made for the member loading the playlist,
+    or none when the gate refused it: preload then never fetches it."""
+    song = Song(
+        get_site_type(entry.url),
+        entry.url,
+        title=entry.title,
+        saved_entry=playlists.SavedEntry(ref, entry.url),
+    )
+    if is_message_link(entry.url):
+        song.checked_track = await check_saved_link(entry.url, ctx)
+    return song
 
 
 class Music(commands.Cog):
@@ -568,19 +590,12 @@ class Music(commands.Cog):
         except playlists.SavedPlaylistError as e:
             await ctx.send(_saved_playlist_error_reply(e))
             return
+        songs = [
+            await _saved_song(ctx, contents.ref, entry)
+            for entry in contents.entries
+        ]
         await self._join_voice(ctx)
-        outcome = await ctx.audiocontroller.enqueue(
-            (
-                Song(
-                    get_site_type(entry.url),
-                    entry.url,
-                    title=entry.title,
-                    saved_entry=playlists.SavedEntry(contents.ref, entry.url),
-                )
-                for entry in contents.entries
-            ),
-            batch=BatchReport(),
-        )
+        outcome = await ctx.audiocontroller.enqueue(songs, batch=BatchReport())
         await send_outcome(ctx, outcome)
 
     @_playlist.command(

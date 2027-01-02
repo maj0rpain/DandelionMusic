@@ -9,8 +9,11 @@ level (only `SongError` is imported inside the check).
 """
 
 import re
+import sys
 from dataclasses import dataclass, field
-from typing import Optional
+from traceback import print_exc
+from typing import NamedTuple, Optional
+from urllib.parse import urlparse
 
 import discord
 
@@ -24,6 +27,26 @@ MESSAGE_LINK_PATTERN = (
 
 _message_link = re.compile(MESSAGE_LINK_PATTERN)
 
+# what an attachment link's fragment starts with, before the id
+_ATTACHMENT_FRAGMENT = "attachment="
+
+
+class NamedMessage(NamedTuple):
+    """The one message a message link names, by its ids as written. Two
+    links name the same message when these are equal."""
+
+    guild_id: str
+    channel_id: str
+    message_id: str
+
+    def attachment_link(self, attachment_id: str) -> str:
+        """The attachment link of one attachment of this message."""
+        return (
+            f"https://discord.com/channels/{self.guild_id}"
+            f"/{self.channel_id}/{self.message_id}"
+            f"#{_ATTACHMENT_FRAGMENT}{attachment_id}"
+        )
+
 
 @dataclass(frozen=True)
 class CheckedTrack:
@@ -31,7 +54,8 @@ class CheckedTrack:
     plus `admitted_link`, the (normalized) message link the gate
     admitted when the track is one, else `None`. The constructor takes
     only the track; only `check_message_link` (through `_admitted`)
-    gives one an admitted link."""
+    gives one an admitted link, which `restored_track` brings back from
+    a queue backup."""
 
     track: str
     admitted_link: Optional[str] = field(default=None, init=False)
@@ -42,6 +66,13 @@ def _admitted(track: str, link: str) -> CheckedTrack:
     checked = CheckedTrack(track)
     object.__setattr__(checked, "admitted_link", link)
     return checked
+
+
+def restored_track(track: str, link: str) -> CheckedTrack:
+    """The `CheckedTrack` the gate once made, rebuilt from the track and
+    the admitted link the queue backup saved of it. Only for that: it
+    checks nothing."""
+    return _admitted(track, link)
 
 
 def _match(track: str):
@@ -55,6 +86,22 @@ def is_message_link(track: str) -> bool:
     """The one "is this a message link" rule: whether `track`, once
     normalized, is a Discord message URL."""
     return _match(track)[1] is not None
+
+
+def named_message(track: str) -> Optional[NamedMessage]:
+    """The message `track` names, whichever Discord host it is on, or
+    `None` when it is not a message link."""
+    match = _match(track)[1]
+    return None if match is None else NamedMessage(**match.groupdict())
+
+
+def named_attachment(link: str) -> Optional[str]:
+    """The id of the attachment a message link names when it is an
+    attachment link (empty when the id is left out), else `None`."""
+    fragment = urlparse(normalize_track(link)).fragment
+    if not fragment.startswith(_ATTACHMENT_FRAGMENT):
+        return None
+    return fragment.removeprefix(_ATTACHMENT_FRAGMENT)
 
 
 async def check_message_link(track: str, guild, user) -> CheckedTrack:
@@ -84,6 +131,26 @@ async def gate_or_refuse(track: str, ctx):
         return await check_message_link(track, ctx.guild, ctx.author)
     except SongError as e:
         await ctx.send(str(e))
+        return None
+
+
+async def check_saved_link(link: str, ctx) -> Optional[CheckedTrack]:
+    """Runs the gate on a saved playlist's message link, for
+    `ctx.author` in `ctx.guild`: its `CheckedTrack`, or None, with no
+    reply, when the gate refuses it. A check that fails any other way is
+    logged and counts as refused, so that one entry never costs the rest
+    of the playlist."""
+    from musicbot.loader import SongError
+
+    try:
+        return await check_message_link(link, ctx.guild, ctx.author)
+    except SongError:
+        return None
+    except Exception:
+        print(
+            f"Could not check the saved message link {link}:", file=sys.stderr
+        )
+        print_exc(file=sys.stderr)
         return None
 
 
