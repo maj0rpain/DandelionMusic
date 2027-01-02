@@ -1,5 +1,4 @@
 import asyncio
-import gc
 import weakref
 
 from musicbot import keyed_locks
@@ -23,7 +22,6 @@ def test_different_keys_give_independent_locks():
 def test_an_entry_is_gone_once_nothing_references_its_lock():
     locks = KeyedLocks()
     ref = weakref.ref(locks("a"))
-    gc.collect()
     assert ref() is None
 
 
