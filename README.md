@@ -259,7 +259,7 @@ d!settings / d!setting / d!set
     - `d!setting default_volume [value]`
     - `d!setting vc_timeout [value]`
     - `d!setting announce_songs [value]`
-* Administrators only
+* Anyone can list the settings. Changing or resetting one: server administrators and the application owner only (being listed in `EXTRA_OWNERS` is not enough)
 
 ```
 d!connect / d!c / d!cc
