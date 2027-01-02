@@ -193,9 +193,9 @@ class CachedLookup(Generic[K, V]):
         result: Optional[V] = None
         try:
             # a timeout/exception is transient and must not be cached
-            # as a permanent "no match" - only a fetched-successfully
-            # outcome (match or genuine no-match) is worth remembering
-            # for the rest of the process's lifetime
+            # as a "no match" - only a fetched-successfully outcome
+            # (match or genuine no-match) is worth remembering until
+            # clear() or the store evicts it
             try:
                 result = await asyncio.wait_for(
                     self._backend(key), timeout=self._timeout
