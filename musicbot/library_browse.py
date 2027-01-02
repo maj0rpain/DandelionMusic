@@ -25,16 +25,12 @@ class Screen(NamedTuple):
     entries, their display labels, what kind of thing they are, the
     scope they describe, and the aggregate statistics for the level.
     All of it is a pure function of (index, artist, album) - the index
-    is a snapshot taken when the cursor was built and never replaced -
-    so it is computed once per level rather than per render.
+    never changes, and the cursor keeps the one it was built with - so
+    it is made once per level rather than per render.
 
-    It used to be computed several times per *render*: build_items()
-    asked for entries and for labels, which are the same list above the
-    song level, and embed() asked a third time just to decide whether
-    the level was empty. At the root each of those is a sort of every
-    artist in the library, next to a counts() walk of every album and
-    every song - and all of it ran again on each page turn, where by
-    definition nothing has changed.
+    The order, the counts and the statistics are the index's own,
+    read off it; the lists are this level's copy of its names, and a
+    page turn slices them without copying the level again.
 
     `counts` is non-None exactly at the root, and `stats` exactly
     below it.
@@ -77,7 +73,7 @@ class BrowseCursor:
     """
 
     def __init__(self, index: library.LibraryIndex, page_size: int):
-        # the snapshot this cursor was built from: a `d!lib refresh`
+        # the index this cursor was built from: a `d!lib refresh`
         # landing mid-session must not change what the already-shown
         # entries point at
         self.index = index
@@ -98,12 +94,9 @@ class BrowseCursor:
 
     # -- where we are ---------------------------------------------
 
-    def _songs(self) -> List[library.LibrarySong]:
-        return self.index.get(self.artist, {}).get(self.album, [])
-
     def _build_screen(self) -> Screen:
         if self.artist is None:
-            entries = sorted(self.index.keys(), key=str.casefold)
+            entries = list(self.index.artists())
             # entries and labels are the same list above the song
             # level; nothing mutates either, so they can share it
             return Screen(
@@ -111,29 +104,29 @@ class BrowseCursor:
                 entries,
                 "artist",
                 (None, None),
-                library.counts(self.index),
+                self.index.counts(),
                 None,
             )
         if self.album is None:
-            entries = library.albums_of(self.index, self.artist)
+            entries = list(self.index.albums(self.artist))
             return Screen(
                 entries,
                 entries,
                 "album",
                 (self.artist, None),
                 None,
-                library.artist_stats(self.index, self.artist),
+                self.index.stats(self.artist),
             )
-        songs = self._songs()
+        songs = self.index.songs(self.artist, self.album)
         return Screen(
-            # already sorted by filename in build_index(), preserving
-            # track-number order - don't re-sort
+            # already in filename order, preserving track-number order
+            # - don't re-sort
             [song.filename for song in songs],
             [song.title for song in songs],
             "song",
             (self.artist, self.album),
             None,
-            library.album_stats(self.index, self.artist, self.album),
+            self.index.stats(self.artist, self.album),
         )
 
     def screen(self) -> Screen:
@@ -254,4 +247,4 @@ class BrowseCursor:
         the browser offers, and the view draws no button for it."""
         if self.artist is None:
             return []
-        return library.tracks_for(self.index, self.artist, self.album)
+        return self.index.tracks(self.artist, self.album)
