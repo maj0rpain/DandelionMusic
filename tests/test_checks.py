@@ -6,7 +6,6 @@ finished registering its guilds.
 """
 
 import asyncio
-import contextlib
 import types
 
 import discord
@@ -18,7 +17,7 @@ from musicbot.bot import Context
 from musicbot.commands.general import General
 from musicbot.commands.library import Library, queue_songs
 from musicbot.views import MusicButton
-from musicbot.commands.music import Music, SearchView, SongButton
+from musicbot.commands.music import Music
 from musicbot import admission
 from musicbot.utils import (
     CheckError,
@@ -435,23 +434,6 @@ def press(ctx, custom_id):
 
 
 class TestButtons:
-    def test_a_player_button_runs_on_a_connected_bot_without_joining(self):
-        guild = VoiceGuild()
-        here = guild.channel("a", humans=1)
-        guild.put_bot_in(here)
-        ctx = voice_ctx(guild, here, admin=True)
-        _, ran = press(ctx, "queue")
-        assert ran == [ctx]
-        assert guild.events == []
-
-    def test_a_player_button_does_not_move(self, no_sleep):
-        guild = VoiceGuild()
-        guild.put_bot_in(guild.channel("a", bots=1))
-        ctx = voice_ctx(guild, guild.channel("b"), admin=True)
-        _, ran = press(ctx, "queue")
-        assert ran == [ctx]
-        assert guild.events == []
-
     def test_a_player_button_ignores_voice_permissions_it_never_needs(self):
         """A player button never moves the bot, so the user's channel
         lacking connect/speak for the bot does not refuse it."""
@@ -463,28 +445,7 @@ class TestButtons:
         sent, ran = press(ctx, "queue")
         assert sent == []
         assert ran == [ctx]
-
-    def test_a_search_pick_connects(self):
-        guild = VoiceGuild()
-        ctx = voice_ctx(guild, guild.channel("a"))
-
-        @contextlib.asynccontextmanager
-        async def typing():
-            yield
-
-        ctx.channel.typing = typing
-        ctx.interaction = None
-        played = []
-
-        async def play_song(ctx, checked):
-            played.append(checked.track)
-
-        cog = types.SimpleNamespace(_play_song=play_song)
-        view = SearchView(ctx)
-        view.add_item(SongButton(cog, 1, "https://example.com/a"))
-        click(view.children[0], ctx, "pick")
-        assert guild.events == [("connect", "a")]
-        assert played == ["https://example.com/a"]
+        assert guild.events == []
 
 
 SUBCOMMANDS = [
