@@ -192,9 +192,10 @@ def test_reaction_in_a_thread_is_processed():
 
 
 def test_unresolvable_channel_does_nothing():
-    effects = react({A: SILENT_OUTCOME}, resolves=False)
+    effects = react({A: SILENT_OUTCOME}, command_channel=2, resolves=False)
     assert effects.processed == []
     assert effects.sent == []
+    assert effects.directed == []
 
 
 @pytest.mark.parametrize("kind", ["track", "album", "playlist"])
@@ -275,12 +276,6 @@ def test_a_configured_command_channel_is_the_panels_fallback_destination():
 
 def test_no_configured_command_channel_directs_the_panel_nowhere():
     assert react({A: SILENT_OUTCOME}, command_channel=None).directed == []
-
-
-def test_an_unresolved_command_channel_directs_the_panel_nowhere():
-    effects = react({A: SILENT_OUTCOME}, command_channel=2, resolves=False)
-
-    assert effects.directed == []
 
 
 BUTTON = "\N{MUSICAL NOTE}"

@@ -292,8 +292,7 @@ def test_click_after_failed_enrichment_edit_acts_on_the_shown_level(
 
 
 def _enter_artist(view):
-    view.session.descend("Radiohead")
-    return view.session.enter_level()
+    return view.session.descend("Radiohead").token
 
 
 def _drawn(enrichment, draws=1, index=INDEX):
@@ -334,7 +333,6 @@ def test_edit_clears_attachments_when_leaving_an_attached_level():
         interaction = EditingInteraction()
         await view.render(interaction)
         view.session.back()
-        view.session.enter_level()
         await view.render(interaction)
         return interaction.edits
 
@@ -429,6 +427,22 @@ def test_failed_back_is_undone(monkeypatch):
 
     assert level_of(view) == ("Radiohead", "OK Computer")
     assert resolved == []
+
+
+def test_back_at_the_root_only_defers(monkeypatch):
+    async def scenario():
+        view = make_view()
+        resolved = stub_enrichment(monkeypatch)
+        interaction = EditingInteraction()
+        await view.go_back(interaction)
+        return view, interaction, resolved
+
+    view, interaction, resolved = run(scenario())
+
+    assert interaction.deferred == 1
+    assert interaction.edits == []
+    assert resolved == []
+    assert level_of(view) == (None, None)
 
 
 def test_failed_enrichment_edit_is_healed_by_next_page_turn(monkeypatch):
