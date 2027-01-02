@@ -5,14 +5,9 @@ is a pure function of its input."""
 import pytest
 
 from musicbot.audiotags import AudioTags, _parse_year, nice_title
-from musicbot.linkutils import (
-    SiteTypes,
-    get_site_type,
-    get_urls,
-    identify_url,
-    normalize_track,
-)
+from musicbot.linkutils import get_site_type, identify_url
 from musicbot.loader import _parse_expire
+from musicbot.urltext import SiteTypes, get_urls, normalize_track
 
 
 def tags(**kw):
