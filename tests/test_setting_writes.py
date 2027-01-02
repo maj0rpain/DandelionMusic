@@ -7,7 +7,13 @@ import types
 from sqlalchemy.exc import OperationalError
 from sqlalchemy import select
 
-from musicbot.settings import GuildSettings, SETTINGS, default_settings
+from musicbot.setting_descriptors import (
+    SETTINGS,
+    default_settings,
+    reset_setting,
+    update_setting,
+)
+from musicbot.settings import GuildSettings
 
 from db_seam import FailingSessionFactory, seed_settings, with_db
 
@@ -47,12 +53,12 @@ def test_a_failed_commit_returns_false_and_stores_nothing():
         ctx = ctx_for(failing)
 
         assert (
-            await sett.update_setting(SETTINGS["announce_songs"], True, ctx)
+            await update_setting(sett, SETTINGS["announce_songs"], True, ctx)
             is False
         )
         failing.failing = False
         assert (
-            await sett.update_setting(SETTINGS["default_volume"], 50, ctx)
+            await update_setting(sett, SETTINGS["default_volume"], 50, ctx)
             is True
         )
 
@@ -69,8 +75,8 @@ def test_an_update_for_a_guild_without_a_row_returns_false():
         sett = GuildSettings(guild_id="nope", **default_settings())
 
         assert (
-            await sett.update_setting(
-                SETTINGS["default_volume"], 50, ctx_for(factory)
+            await update_setting(
+                sett, SETTINGS["default_volume"], 50, ctx_for(factory)
             )
             is False
         )
@@ -84,12 +90,13 @@ def test_a_failed_reset_returns_false_and_stores_nothing():
         sett = await seeded(factory)
         ctx = ctx_for(factory)
         assert (
-            await sett.update_setting(SETTINGS["default_volume"], 50, ctx)
+            await update_setting(sett, SETTINGS["default_volume"], 50, ctx)
             is True
         )
 
         assert (
-            await sett.reset_setting(
+            await reset_setting(
+                sett,
                 SETTINGS["default_volume"],
                 ctx_for(
                     FailingSessionFactory(factory, "commit", FAILED_COMMIT)
@@ -110,8 +117,8 @@ def test_gathered_updates_of_different_settings_both_persist():
         ctx = ctx_for(factory)
 
         results = await asyncio.gather(
-            sett.update_setting(SETTINGS["announce_songs"], True, ctx),
-            sett.update_setting(SETTINGS["default_volume"], 30, ctx),
+            update_setting(sett, SETTINGS["announce_songs"], True, ctx),
+            update_setting(sett, SETTINGS["default_volume"], 30, ctx),
         )
 
         assert results == [True, True]
@@ -146,11 +153,11 @@ def test_concurrent_updates_of_one_setting_leave_memory_equal_to_the_row():
 
         ctx = ctx_for(holding)
         first = asyncio.create_task(
-            sett.update_setting(SETTINGS["default_volume"], 10, ctx)
+            update_setting(sett, SETTINGS["default_volume"], 10, ctx)
         )
         await first_committing.wait()
         second = asyncio.create_task(
-            sett.update_setting(SETTINGS["default_volume"], 20, ctx)
+            update_setting(sett, SETTINGS["default_volume"], 20, ctx)
         )
         await asyncio.sleep(0)
         await asyncio.sleep(0)

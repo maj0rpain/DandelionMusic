@@ -77,7 +77,8 @@ async def seed_whitelist(factory, *ids):
 
 async def seed_settings(factory, *ids):
     """Commit a default `GuildSettings` row for each id."""
-    from musicbot.settings import GuildSettings, default_settings
+    from musicbot.setting_descriptors import default_settings
+    from musicbot.settings import GuildSettings
 
     async with factory() as session:
         for guild_id in ids:
