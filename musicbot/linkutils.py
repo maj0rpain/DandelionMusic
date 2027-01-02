@@ -272,8 +272,10 @@ async def _follow(url: str, read):
     """Follow url's redirects hop by hop and return `await read(response,
     url)` for the final response, read while it is open: one GET per hop
     with redirects disabled, each target checked before it is requested.
-    Raises RefusedRedirect on a refused hop or too many hops, and on a
-    4xx/5xx. A redirect status with no Location is the final response."""
+    Raises RefusedRedirect on a refused hop or too many hops; a 4xx/5xx
+    raises aiohttp's ClientResponseError, and network or timeout errors
+    propagate as they are. A redirect status with no Location is the final
+    response."""
     for _ in range(_MAX_REDIRECTS + 1):
         async with get_session().get(url, allow_redirects=False) as response:
             response.raise_for_status()
@@ -290,10 +292,10 @@ async def _follow(url: str, read):
 async def resolve_redirects(url: str) -> str:
     """The last URL a link's redirects lead to, as requested (not
     re-parsed): one GET per hop with redirects disabled, the body never
-    read. Each hop's target is
-    checked before it is requested. Raises RefusedRedirect on a refused
-    hop or too many hops, and on a 4xx/5xx or any network or timeout
-    error."""
+    read. Each hop's target is checked before it is requested. Raises
+    RefusedRedirect on a refused hop or too many hops; a 4xx/5xx raises
+    aiohttp's ClientResponseError, and network or timeout errors propagate
+    as they are."""
 
     async def final_url(response, url):
         return url
@@ -397,7 +399,8 @@ async def fetch_spotify(
 async def fetch_spotify_playlist(
     url: str, list_type: SpotifyPlaylistTypes, code: str
 ) -> SpotifyTracks:
-    """Returns the Spotify links, and how many tracks are missing"""
+    """Returns the playlist's or album's Spotify links, with a `Truncation`
+    when it was cut short."""
 
     return await _api_or_public_page(
         lambda: fetch_playlist_with_api(list_type, code),

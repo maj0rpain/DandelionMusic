@@ -47,7 +47,7 @@ def _low_limit_client(api: Optional[Spotify]) -> Optional[Spotify]:
 class ArtInfo(NamedTuple):
     url: Optional[str]  # a real URL - use with embed.set_thumbnail(url=...)
     data: Optional[bytes]  # raw embedded bytes - needs discord.File
-    extension: Optional[str]  # "jpeg"/"png"/etc, set only when data is set
+    extension: Optional[str]  # "jpg"/"png"/etc, set only when data is set
 
 
 class _AlbumKey(NamedTuple):
@@ -112,7 +112,7 @@ async def _fetch_lastfm(session, method: str, params: Dict[str, str]) -> dict:
     ) as response:
         # a non-200 (503 outage, 429 rate limit, ...) is transient -
         # raise rather than returning "nothing found", so the caller
-        # marks it transient instead of caching a permanent no-match
+        # marks it transient instead of caching a no-match
         if response.status != 200:
             raise RuntimeError(f"HTTP {response.status}")
         data = await response.json(content_type=None)
@@ -235,7 +235,7 @@ def _spotify_album_sync(
     # popularity - that lives on the full object and needs its own
     # fetch. A failed fetch propagates: the whole album lookup is then
     # a transient failure, retried after the cooldown, rather than a
-    # popularity-less success cached until restart.
+    # popularity-less success cached until the next index rebuild.
     popularity = None
     album_id = item.get("id")
     if album_id:
@@ -464,10 +464,10 @@ class Enricher:
     async def _artist_enrichment(
         self, artist_folder: str, sample_file: Path
     ) -> Enrichment:
-        """Each backend is queried once and feeds both halves of the
-        result - the same response carries the image and the
-        listener/popularity figures. Running the two concurrently
-        overlaps their waits instead of summing them."""
+        """Each backend is queried once. Last.fm's one response feeds both
+        halves of the result (image, listeners, tags); Spotify's artist
+        result carries only an image. Running the two concurrently overlaps
+        their waits instead of summing them."""
         artist_name, _ = await self._names(artist_folder, None, sample_file)
         spotify, lastfm = await asyncio.gather(
             self._spotify_artist.get(artist_name),
