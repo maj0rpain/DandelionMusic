@@ -698,8 +698,9 @@ class AudioController(object):
             await self._preload(song)
 
     def _schedule_preload(self):
-        """Preloads the first MAX_SONG_PRELOAD songs asynchronously,
-        superseding any sweep already running."""
+        """Preloads the songs behind the head, within the first
+        MAX_SONG_PRELOAD of the queue, asynchronously, superseding any
+        sweep already running."""
         self.add_task(self._preload_songs(self._supersede_sweep()))
 
     def _supersede_sweep(self) -> int:

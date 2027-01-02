@@ -46,9 +46,8 @@ def _fmt_duration(seconds: Optional[int]) -> Optional[str]:
 
 
 def _fmt_count(value: Optional[int]) -> Optional[str]:
-    """Compact form for the six- and ten-digit counters Last.fm and
-    Spotify report - "1.2B" reads at a glance where "1204338291"
-    doesn't."""
+    """Compact form for the large listener counts Last.fm reports -
+    "1.2B" reads at a glance where "1204338291" doesn't."""
     if not value:
         return None
     units = ((1_000, "K"), (1_000_000, "M"), (1_000_000_000, "B"))
