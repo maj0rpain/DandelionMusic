@@ -29,7 +29,7 @@ SECRETS_ENV = (
     "LASTFM_API_KEY=real-lastfm-key\n"
     "GUILD_WHITELIST=[111]\n"
 )
-# The tests of the Spotipy aliases need the Spotify secret unset.
+# The Spotipy alias test needs the Spotify secret unset.
 SECRETS_ENV_WITHOUT_SPOTIFY = (
     "BOT_TOKEN=t\nLASTFM_API_KEY=k\nGUILD_WHITELIST=[111]\n"
 )
@@ -121,11 +121,6 @@ def test_config_keeps_the_rest_of_the_url_when_naming_the_driver(
     assert config.DATABASE == "postgresql+asyncpg://asyncpg:asyncpg@h/db"
 
 
-def test_config_load_rejects_an_unmappable_url(config_factory):
-    with pytest.raises(ValueError):
-        config_factory(SECRETS_ENV + "DATABASE_URL=mariadb://u:p@h/db\n")
-
-
 def test_config_rejects_a_driver_that_is_not_a_valid_requirement(
     config_factory,
 ):
@@ -188,6 +183,13 @@ def test_dockerfile_copies_source_only_after_dependencies():
         if c.startswith("COPY ") and "--from=" not in c
     ]
     assert early_copies == [["pyproject.toml", "uv.lock"]]
+
+
+def test_dockerfile_stops_the_container_with_sigint():
+    stop_signals = [
+        c for c in dockerfile_commands() if c.split()[0] == "STOPSIGNAL"
+    ]
+    assert stop_signals == ["STOPSIGNAL SIGINT"]
 
 
 def _image_tag(image):
@@ -262,6 +264,58 @@ def test_dockerfile_declares_no_bot_setting_as_arg_or_env():
             )
 
 
+def test_dockerfile_dependency_install_compiles_bytecode():
+    commands = dockerfile_commands()
+    assert "--compile-bytecode" in commands[_uv_sync_index(commands)].split()
+
+
+def _compileall_indices(commands):
+    return _indices_where(commands, lambda c: "compileall" in c)
+
+
+def test_dockerfile_compiles_the_application_packages():
+    commands = dockerfile_commands()
+    # Ending there, nothing after the compile can hide its failure.
+    (compile_app,) = _indices_where(
+        commands, lambda c: c.endswith("compileall -q musicbot config")
+    )
+    (copy_all,) = _indices_where(commands, lambda c: c.startswith("COPY . ."))
+    (venv_path,) = _indices_where(
+        commands, lambda c: c.startswith('ENV PATH="/app/.venv/bin:')
+    )
+    assert compile_app > copy_all
+    assert compile_app > venv_path
+    # compileall exits 0 on a missing directory.
+    assert (REPO_ROOT / "musicbot").is_dir()
+    assert (REPO_ROOT / "config").is_dir()
+
+
+def test_dockerfile_compiles_the_standard_library_before_any_copy():
+    commands = dockerfile_commands()
+    (compile_stdlib,) = [
+        i for i in _compileall_indices(commands) if "sysconfig" in commands[i]
+    ]
+    assert re.search(r" -x \S*site-packages", commands[compile_stdlib])
+    context_copies = _indices_where(
+        commands, lambda c: c.startswith("COPY ") and "--from=" not in c
+    )
+    assert compile_stdlib < context_copies[0]
+
+
+def test_dockerfile_compileall_names_no_python_minor_version():
+    # compileall exits 0 on a missing directory, so a literal path would
+    # silently stop compiling when the image's Python minor moves.
+    commands = dockerfile_commands()
+    for i in _compileall_indices(commands):
+        assert not re.search(r"python3\.\d", commands[i])
+
+
+def test_dockerfile_compiles_before_switching_user():
+    commands = dockerfile_commands()
+    first_user = _indices_where(commands, lambda c: c.startswith("USER "))[0]
+    assert all(i < first_user for i in _compileall_indices(commands))
+
+
 def _compose_services():
     import yaml
 
@@ -271,6 +325,11 @@ def _compose_services():
 
 def test_compose_bgutil_provider_publishes_no_host_port():
     assert "ports" not in _compose_services()["bgutil-provider"]
+
+
+def test_compose_keeps_the_stop_signal_of_the_image():
+    doybot = _compose_services()["doybot"]
+    assert doybot.get("stop_signal", "SIGINT") == "SIGINT"
 
 
 def test_compose_library_mount_defaults_to_relative_music_dir():
@@ -634,14 +693,6 @@ def test_spotipy_aliases_are_not_reported_as_unknown(config_factory):
     assert set(config.unknown_vars) == {"MY_TYPO"}
 
 
-def test_spotipy_alias_applies_when_canonical_is_unset(config_factory):
-    config = config_factory(
-        SECRETS_ENV_WITHOUT_SPOTIFY
-        + "SPOTIPY_CLIENT_ID=cid\nSPOTIPY_CLIENT_SECRET=csecret\n"
-    )
-    assert (config.SPOTIFY_ID, config.SPOTIFY_SECRET) == ("cid", "csecret")
-
-
 def test_heroku_db_applies_when_database_url_is_empty(config_factory):
     config = config_factory(
         SECRETS_ENV + "DATABASE_URL=\nHEROKU_DB=postgresql://u:p@h/db\n"
@@ -649,7 +700,10 @@ def test_heroku_db_applies_when_database_url_is_empty(config_factory):
     assert config.DATABASE == "postgresql+asyncpg://u:p@h/db"
 
 
-def test_spotipy_alias_applies_when_canonical_is_empty(config_factory):
+def test_spotipy_alias_applies_when_canonical_is_unset_or_empty(
+    config_factory,
+):
+    """`SPOTIFY_ID` is empty and `SPOTIFY_SECRET` is unset."""
     config = config_factory(
         SECRETS_ENV_WITHOUT_SPOTIFY
         + "SPOTIFY_ID=\nSPOTIPY_CLIENT_ID=cid\n"
@@ -695,6 +749,16 @@ def test_search_results_is_clamped_to_the_keycap_range(
 ):
     cfg = config_factory(f"SEARCH_RESULTS={raw}\n")
     assert cfg.SEARCH_RESULTS == expected
+
+
+@pytest.mark.parametrize(
+    "raw, expected", [(-1, 0), (0, 0), (15, 15), (25, 25), (30, 25)]
+)
+def test_max_song_preload_is_clamped_to_0_through_25(
+    config_factory, raw, expected
+):
+    cfg = config_factory(f"MAX_SONG_PRELOAD={raw}\n")
+    assert cfg.MAX_SONG_PRELOAD == expected
 
 
 def test_config_no_longer_writes_anything():

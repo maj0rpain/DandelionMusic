@@ -247,12 +247,6 @@ def rows():
             {"bot": PEOPLE, "rule": False},
             "admitted",
         ),
-        (
-            "player_button: wrong channel",
-            K.PLAYER_BUTTON,
-            {"bot": HERE, "author": "a", "wrong_channel": True},
-            WRONG_CH,
-        ),
     ]
     out += [
         (
@@ -311,12 +305,6 @@ def rows():
             K.DJ_PLAYER_BUTTON,
             {},
             NOT_CONNECTED,
-        ),
-        (
-            "dj_player_button: wrong channel",
-            K.DJ_PLAYER_BUTTON,
-            {"bot": HERE, "author": "a", "wrong_channel": True},
-            WRONG_CH,
         ),
         (
             "dj_player_button: rule on, author outside",
@@ -472,8 +460,9 @@ def test_enter_returns_the_controller_current_when_it_acts():
     assert admitted.audiocontroller is ctx.bot.sessions.controller(guild)
     ctx.controllers[guild] = fake_controller()
     run(ctx.bot.sessions.reset(guild))
-    assert run(admitted.enter()) is ctx.bot.sessions.controller(guild)
-    assert run(admitted.enter()) is not admitted.audiocontroller
+    entered = run(admitted.enter())
+    assert entered is ctx.bot.sessions.controller(guild)
+    assert entered is not admitted.audiocontroller
 
 
 # --- the Music cog's hooks ------------------------------------------

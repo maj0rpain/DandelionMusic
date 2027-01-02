@@ -11,7 +11,7 @@ import pytest
 
 from config import config
 from musicbot import library, loader
-from musicbot.linkutils import SiteTypes
+from musicbot.urltext import SiteTypes
 
 MISSING = "library file is missing (test)"
 
