@@ -179,9 +179,11 @@ class _Drawn:
     """A draw of the player message: the message with the snapshot it
     was drawn from and the view drawn on it (`None` while inactive).
     It is held (`self._held`) once it is on the message - sent by
-    `attach`, or its edit succeeded - and pending before that. While
-    `_recover` retries, the held record carries the refetched message
-    with the previous snapshot and view."""
+    `attach`, or its edit succeeded - and pending before that. A
+    pending draw whose message is let go before its edit succeeds is
+    never held: `_swap_view` stops and strips it. While `_recover`
+    retries, the held record carries the refetched message with the
+    previous snapshot and view."""
 
     message: object
     snapshot: PanelSnapshot
@@ -242,9 +244,10 @@ class PlayerPanel:
 
     def _forget(self) -> None:
         """Lets go of the player message and stops the view drawn on
-        it, the one place a drawn view's life ends: stopping removes its
-        buttons from discord.py's view store, which an edit with no view
-        does not."""
+        it, the one place the held view's life ends (`_swap_view` stops
+        a late redraw's view, which was never held): stopping removes
+        its buttons from discord.py's view store, which an edit with no
+        view does not."""
         held = self._held
         self._held = None
         if held is not None and held.view is not None:
@@ -253,13 +256,15 @@ class PlayerPanel:
     def _is_current(self, message) -> bool:
         return self._held is not None and self._held.message is message
 
-    async def _strip(self, held: _Drawn) -> None:
-        """Takes the buttons off the held message; a failure is
-        reported, never raised. Nothing to do when it carries none."""
-        if not held.snapshot.active:
+    async def _strip(self, drawn: _Drawn) -> None:
+        """Takes the buttons off `drawn.message`, which the panel has
+        let go of: the draw it held until a take-down, or a redraw that
+        landed after one. A failure is reported, never raised. Nothing
+        to do when `drawn` has no buttons."""
+        if not drawn.snapshot.active:
             return
         try:
-            await held.message.edit(view=None)
+            await drawn.message.edit(view=None)
         except Exception as e:
             _report_message_failure(e, "Failed to strip the player buttons:")
 
@@ -304,7 +309,7 @@ class PlayerPanel:
         drawn = _Drawn(message, snapshot, self._layout(snapshot))
         try:
             await message.edit(view=drawn.view)
-            self._swap_view(drawn)
+            await self._swap_view(drawn)
         except discord.HTTPException as e:
             if e.code == INVALID_WEBHOOK_TOKEN:
                 await self._recover(drawn)
@@ -337,20 +342,23 @@ class PlayerPanel:
         self._held = dataclasses.replace(self._held, message=fresh)
         try:
             await fresh.edit(view=drawn.view)
-            self._swap_view(dataclasses.replace(drawn, message=fresh))
+            await self._swap_view(dataclasses.replace(drawn, message=fresh))
         except Exception as e:
             _report_message_failure(
                 e, "Failed to update the refetched player message:"
             )
             self._forget_if_current(fresh)
 
-    def _swap_view(self, drawn: _Drawn) -> None:
+    async def _swap_view(self, drawn: _Drawn) -> None:
         """A redraw edit of `drawn.message` succeeded: `drawn` is now
         what is held. When that message is no longer the player
         message, a take-down ran meanwhile and already stopped the old
-        view, so the new one is stopped at once."""
+        view, so the new one is stopped at once and the message is
+        stripped, even if the take-down stripped it too: that strip may
+        have reached Discord before the redraw."""
         if not self._is_current(drawn.message):
             drawn.view.stop()
+            await self._strip(drawn)
             return
         # The replaced view is deliberately not stopped: the new view
         # has the same custom ids under the same message id, so
