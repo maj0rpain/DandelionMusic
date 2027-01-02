@@ -8,7 +8,6 @@ previous test set up - cannot hide what a bare import does.
 
 import json
 import os
-import subprocess
 import sys
 import textwrap
 from pathlib import Path
@@ -17,7 +16,7 @@ import pytest
 
 from config.config import ENV_ALIASES, Config
 
-from helpers import REPO_ROOT
+from helpers import REPO_ROOT, run_process
 
 IMPORT_PROBE = """
 import asyncio
@@ -406,14 +405,7 @@ def _run_in_fresh_interpreter(cwd: Path, script: str, as_file=False):
         command = [sys.executable, str(probe)]
     else:
         command = [sys.executable, "-c", script]
-    return subprocess.run(
-        command,
-        cwd=cwd,
-        env=env,
-        capture_output=True,
-        text=True,
-        timeout=120,
-    )
+    return run_process(command, cwd=cwd, env=env, timeout=120)
 
 
 def _observed(result) -> dict:
