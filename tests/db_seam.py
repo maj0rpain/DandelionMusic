@@ -1,4 +1,5 @@
-"""An in-memory database with the real schema, for tests.
+"""An in-memory database with the real schema, for tests: the first one
+for a `settings` module is migrated, later ones replay its schema.
 
 Shared by the saved-playlists, guild whitelist, guild settings and
 AudioController tests, so the StaticPool detail lives in one place. It
@@ -8,23 +9,57 @@ that the `on_ready` and whitelist-admission tests share.
 
 import asyncio
 import contextlib
+import weakref
 from typing import AsyncIterator
 
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
+# The schema statements each `settings` object's migration left. Weak
+# keys: a `musicbot.settings` the controller seam dropped is not kept
+# alive, and a later module cannot be taken for it, as with `id()`.
+_migrated_schemas = weakref.WeakKeyDictionary()
+
+
+async def _read_schema(conn):
+    """The statements that recreate the database's schema, in order.
+    Automatic indexes have no `sql`; their table's statement makes them."""
+    rows = await conn.exec_driver_sql(
+        "SELECT sql FROM sqlite_master WHERE sql IS NOT NULL ORDER BY rowid"
+    )
+    return list(rows.scalars())
+
+
+async def _create_schema(conn, settings):
+    """Migrate the first database for `settings`, and replay that
+    migration's schema on every later one."""
+    if settings not in _migrated_schemas:
+        await conn.run_sync(settings.run_migrations)
+        _migrated_schemas[settings] = await _read_schema(conn)
+        return
+    for statement in _migrated_schemas[settings]:
+        await conn.exec_driver_sql(statement)
+    await conn.commit()
+
 
 @contextlib.asynccontextmanager
 async def in_memory_db(settings) -> AsyncIterator[sessionmaker]:
-    """Yields an AsyncSession sessionmaker over a fresh in-memory sqlite
-    database migrated by `settings.run_migrations`; disposes it on
-    exit. StaticPool keeps the single connection the in-memory database
-    lives in alive across sessions."""
+    """Yields an AsyncSession sessionmaker over a fresh, empty in-memory
+    sqlite database; disposes it on exit. StaticPool keeps the single
+    connection the in-memory database lives in alive across sessions.
+
+    The first database for a `settings` object is migrated by
+    `settings.run_migrations`; later ones replay the schema statements
+    that migration left. A failed migration keeps nothing, so the next
+    call migrates again. Two limits: table metadata changed after the
+    first database goes undetected (the earlier schema is replayed), and
+    a replay carries the schema only, so the migration must write no
+    rows."""
     engine = create_async_engine("sqlite+aiosqlite://", poolclass=StaticPool)
     try:
         async with engine.connect() as conn:
-            await conn.run_sync(settings.run_migrations)
+            await _create_schema(conn, settings)
         yield sessionmaker(engine, expire_on_commit=False, class_=AsyncSession)
     finally:
         await engine.dispose()
@@ -94,10 +129,12 @@ class FailingSessionFactory:
 
 class MusicBotRun:
     """What `run_musicbot` saw: the ids `register` was called with, the
-    panel-refresh starts, and whether `absolutely_ready` is done."""
+    ids the join step was asked for, the panel-refresh starts, and
+    whether `absolutely_ready` is done."""
 
     def __init__(self):
         self.registered = []
+        self.auto_joined = []
         self.started = []
         self.ready = False
 
@@ -109,12 +146,17 @@ def run_musicbot(
     scenario=None,
     fail_register=(),
     fail_settings=False,
+    on_auto_join=None,
+    real_registration=False,
 ):
     """Build a real `MusicBot` over an in-memory database whitelisting the
     ids in `listed`, and run `await scenario(bot)` (default
     `bot.on_ready()`). `guilds`, when given, is patched onto
     `MusicBot.guilds`. `register` is recorded and raises for an id in
     `fail_register`; `sessions.load_settings` raises when `fail_settings`.
+    With `real_registration` both are left real, and neither switch applies.
+    The join step, `sessions.auto_join`, is recorded and then awaits
+    `on_auto_join(guild)`, when given, which may wait or raise.
     The panel-refresh loop reads as not running and its `start` is
     recorded. Returns a `MusicBotRun`."""
     from discord_fakes import real_music_bot
@@ -139,8 +181,15 @@ def run_musicbot(
             if fail_settings:
                 raise RuntimeError("settings down")
 
-        monkeypatch.setattr(bot, "register", register)
-        monkeypatch.setattr(bot.sessions, "load_settings", load_settings)
+        async def auto_join(guild):
+            out.auto_joined.append(guild.id)
+            if on_auto_join is not None:
+                await on_auto_join(guild)
+
+        if not real_registration:
+            monkeypatch.setattr(bot, "register", register)
+            monkeypatch.setattr(bot.sessions, "load_settings", load_settings)
+        monkeypatch.setattr(bot.sessions, "auto_join", auto_join)
         panels = type(bot.refresh_panels)
         monkeypatch.setattr(panels, "is_running", lambda self: False)
         monkeypatch.setattr(

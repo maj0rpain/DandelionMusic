@@ -1,5 +1,5 @@
 """The suite's generic shared helpers: the bounded `run(coro)`,
-`FakeClock`, `plain_song`, `REPO_ROOT`, `COOKIES_HEADING` and the five
+`Hold`, `FakeClock`, `plain_song`, `REPO_ROOT`, `COOKIES_HEADING` and the five
 import-reading helpers `imported_names`, `imported_roots`,
 `names_taken_from`, `type_checking_imports` and `attribute_names`.
 `dockerfile_commands` (the Dockerfile reader) and `shell_commands` (the
@@ -35,6 +35,19 @@ def plain_song(title="a"):
     return Song(
         SiteTypes.YT_DLP, f"https://example.invalid/{title}", title=title
     )
+
+
+class Hold:
+    """An async callable that holds its caller: a call sets `entered`,
+    then waits for `release`. It takes and ignores any arguments."""
+
+    def __init__(self):
+        self.entered = asyncio.Event()
+        self.release = asyncio.Event()
+
+    async def __call__(self, *args, **kwargs):
+        self.entered.set()
+        await self.release.wait()
 
 
 class FakeClock:

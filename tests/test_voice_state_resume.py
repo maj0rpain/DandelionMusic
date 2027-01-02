@@ -1,9 +1,11 @@
 """on_voice_state_update on a real MusicBot: a move while playing
 resumes the voice client it read, and only while it is still the
-guild's."""
+guild's; after the reconnect wait, only the guild's current controller
+is acted on, and nothing is done when there is none."""
 
 import types
 
+import pytest
 
 from musicbot.bot import MusicBot
 from discord_fakes import VoiceGuild, real_music_bot
@@ -40,6 +42,18 @@ class IdleTimerController:
         self.disconnects.append(reason)
 
 
+def drive(monkeypatch, guild, current_controller):
+    """Run the handler on the bot's own voice-state event;
+    `current_controller()` answers each session registry lookup."""
+    bot = real_music_bot()
+    me = types.SimpleNamespace(guild=guild)
+    monkeypatch.setattr(MusicBot, "user", property(lambda self: me))
+    monkeypatch.setattr(
+        bot.sessions, "controller", lambda g: current_controller()
+    )
+    run(bot.on_voice_state_update(me, None, None))
+
+
 def move(monkeypatch, no_sleep, client, on_wait=None, on_timer=None):
     """Drive a move of the bot; `on_wait` runs during the one-second
     wait, fired through `no_sleep`'s hook. Asserts the sleep count: one
@@ -51,16 +65,31 @@ def move(monkeypatch, no_sleep, client, on_wait=None, on_timer=None):
     controller = IdleTimerController(
         (lambda: on_timer(guild)) if on_timer else None
     )
-    bot = real_music_bot()
-    me = types.SimpleNamespace(guild=guild)
-    monkeypatch.setattr(MusicBot, "user", property(lambda self: me))
-    monkeypatch.setattr(bot.sessions, "controller", lambda g: controller)
-
     if on_wait:
         no_sleep.hook = lambda: on_wait(guild)
-    run(bot.on_voice_state_update(me, None, None))
+    drive(monkeypatch, guild, lambda: controller)
     assert no_sleep.count == (1 if client.playing else 0)
     return guild, controller
+
+
+def wait_for_reconnect(monkeypatch, no_sleep, before, after, client):
+    """Drive the bot's removal from voice, so the handler takes the
+    reconnect wait. During the wait the guild's controller changes from
+    `before` to `after` and its voice connection becomes `client` (None:
+    still out of voice). Asserts that only that wait slept: no case here
+    passes a playing client, which would add a move's wait."""
+    guild = VoiceGuild()
+    guild.voice_client = None
+    controller = before
+
+    def end_wait():
+        nonlocal controller
+        controller = after
+        guild.voice_client = client
+
+    no_sleep.hook = end_wait
+    drive(monkeypatch, guild, lambda: controller)
+    assert no_sleep.count == 1
 
 
 def clear(guild):
@@ -110,3 +139,50 @@ def test_replaced_during_the_wait_leaves_both_clients_alone(
     assert old.resumed == 0
     assert new.touched == 0
     assert controller.disconnects == []
+
+
+def test_controller_replaced_before_a_reconnect_starts_only_the_new_timer(
+    monkeypatch, no_sleep
+):
+    old, new = IdleTimerController(), IdleTimerController()
+    client = ResumingClient(playing=False)
+    wait_for_reconnect(monkeypatch, no_sleep, old, new, client)
+    assert new.timers == [False]
+    assert new.disconnects == []
+    assert old.timers == []
+    assert old.disconnects == []
+    assert client.resumed == 0
+
+
+def test_controller_replaced_without_a_reconnect_disconnects_only_the_new(
+    monkeypatch, no_sleep
+):
+    old, new = IdleTimerController(), IdleTimerController()
+    wait_for_reconnect(monkeypatch, no_sleep, old, new, None)
+    assert new.disconnects == ["removed from voice channel"]
+    assert new.timers == []
+    assert old.disconnects == []
+    assert old.timers == []
+
+
+@pytest.mark.parametrize(
+    "client",
+    [ResumingClient(playing=False), None],
+    ids=["back in voice", "still out of voice"],
+)
+def test_no_controller_after_the_reconnect_wait_does_nothing(
+    monkeypatch, no_sleep, client
+):
+    dropped = IdleTimerController()
+    wait_for_reconnect(monkeypatch, no_sleep, dropped, None, client)
+    assert dropped.timers == []
+    assert dropped.disconnects == []
+
+
+def test_no_reconnect_disconnects_the_unchanged_controller(
+    monkeypatch, no_sleep
+):
+    controller = IdleTimerController()
+    wait_for_reconnect(monkeypatch, no_sleep, controller, controller, None)
+    assert controller.disconnects == ["removed from voice channel"]
+    assert controller.timers == []

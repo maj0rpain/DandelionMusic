@@ -12,7 +12,12 @@ def test_playback_imports_no_song_bot_or_playlist_class_at_runtime():
 
     # PauseState, a value Playback returns, is the one thing it takes
     # from musicbot.playlist; the Playlist class itself stays out
-    forbidden = {"musicbot.song", "musicbot.bot", "musicbot.playlist.Playlist"}
+    forbidden = {
+        "musicbot.song",
+        "musicbot.bot",
+        "musicbot.utils",
+        "musicbot.playlist.Playlist",
+    }
     assert not forbidden & imported
     assert names_taken_from(playback_module, "musicbot.playlist") == {
         "PauseState"
