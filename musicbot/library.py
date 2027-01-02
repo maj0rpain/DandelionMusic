@@ -74,7 +74,7 @@ def _safe_is_file(path: Path) -> bool:
 
 def _make_song(path: Path) -> LibrarySong:
     """One tag read per file, reused for both the display title and
-    the browse-time statistics - the walk is already the expensive
+    the index's statistics - the walk is already the expensive
     part of an index build, so nothing here costs extra I/O."""
     tags = read_tags(path)
     return LibrarySong(
