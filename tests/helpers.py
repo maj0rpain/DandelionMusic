@@ -8,6 +8,7 @@ import-reading helpers."""
 
 import ast
 import asyncio
+import os
 import re
 from collections.abc import Mapping
 from pathlib import Path
@@ -230,6 +231,16 @@ def fake_redirect_follower(monkeypatch, result):
     follower = RedirectFollower(result)
     monkeypatch.setattr("musicbot.loader.resolve_redirects", follower)
     return follower
+
+
+def fail_backup_writes(monkeypatch, error=None):
+    """Makes every queue backup write fail as its temp file replaces the
+    real one, by default as on a full disk."""
+
+    def failing(*args):
+        raise error or OSError("disk full")
+
+    monkeypatch.setattr(os, "replace", failing)
 
 
 def assert_logged_with_traceback(err, message):
