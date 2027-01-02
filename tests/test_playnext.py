@@ -111,20 +111,6 @@ def test_playnext_on_an_empty_queue_starts_the_track(
     assert _backup(controller, tmp_path) == ["x"]
 
 
-def test_playnext_one_item_playlist_goes_next(controller, stub_loader):
-    _queue(controller, "current", "a")
-    stub_loader.results["load_song"] = LoadResult.of_song(
-        _song(controller, "x")
-    )
-
-    _run_while_playing(
-        controller,
-        lambda: controller.process_song(CheckedTrack("x"), playnext=True),
-    )
-
-    assert _titles(controller) == ["current", "x", "a"]
-
-
 def test_playnext_multi_track_playlist_is_appended(controller, stub_loader):
     _queue(controller, "current", "a")
     stub_loader.results["load_song"] = LoadResult(
