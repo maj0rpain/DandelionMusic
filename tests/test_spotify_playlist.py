@@ -16,11 +16,15 @@ def track(n):
 
 
 class FakeSpotify:
-    def __init__(self, items):
+    def __init__(self, items, total=None):
         self._items = items
+        self._total = total
 
     def _page(self):
-        return {"items": self._items}
+        page = {"items": self._items}
+        if self._total is not None:
+            page["total"] = self._total
+        return page
 
     def playlist_items(self, code):
         return self._page()
@@ -34,19 +38,24 @@ class FakeSpotify:
 
 @pytest.fixture
 def spotify(monkeypatch):
-    def install(items):
-        monkeypatch.setattr(linkutils, "spotify_api", FakeSpotify(items))
+    def install(items, total=None):
+        monkeypatch.setattr(
+            linkutils, "spotify_api", FakeSpotify(items, total)
+        )
 
     return install
 
 
 def test_removed_track_is_skipped_quietly(spotify, capsys):
-    spotify([{"track": track(1)}, {"track": None}, {"track": track(2)}])
+    spotify(
+        [{"track": track(1)}, {"track": None}, {"track": track(2)}], total=3
+    )
 
-    links = fetch_playlist_with_api(SpotifyPlaylistTypes.PLAYLIST, "p").links
+    result = fetch_playlist_with_api(SpotifyPlaylistTypes.PLAYLIST, "p")
 
-    assert links == [url(1), url(2)]
+    assert result.links == [url(1), url(2)]
     assert capsys.readouterr().err == ""
+    assert result.truncation is None
 
 
 def test_local_file_item_is_skipped_with_warning(spotify, capsys):
@@ -71,18 +80,14 @@ class PagedSpotify(FakeSpotify):
     """Two pages of two tracks; `next` raises, or ends the paging."""
 
     def __init__(self, exc=None, first_raises=False, total=4):
-        super().__init__([track(1), track(2)])
-        self.total = total
+        super().__init__([track(1), track(2)], total)
         self.exc = exc
         self.first_raises = first_raises
 
     def _page(self):
         if self.first_raises:
             raise self.exc
-        page = {"items": self._items}
-        if self.total is not None:
-            page["total"] = self.total
-        return page
+        return super()._page()
 
     def next(self, results):
         if self.exc:
@@ -138,14 +143,6 @@ def test_failure_before_any_page_propagates(monkeypatch):
 
     with pytest.raises(RuntimeError):
         fetch_playlist_with_api(SpotifyPlaylistTypes.PLAYLIST, "p")
-
-
-def test_completed_fetch_with_removed_track_has_no_total(spotify):
-    spotify([{"track": track(1)}, {"track": None}])
-
-    result = fetch_playlist_with_api(SpotifyPlaylistTypes.PLAYLIST, "p")
-
-    assert result.truncation is None
 
 
 def _page(count, song_count):
