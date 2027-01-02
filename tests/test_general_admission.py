@@ -49,11 +49,13 @@ def invoke(name, ctx):
     return check_error_message(callback(General(None), ctx))
 
 
-COMMANDS = [
+# reset's outsider refusal has its own test:
+# test_reset_refused_by_its_first_check_disposes_nothing
+OUTSIDER_COMMANDS = [
     ("connect", K.JOINING_COMMAND),
     ("disconnect", K.COMMAND),
-    ("reset", K.JOINING_COMMAND),
 ]
+COMMANDS = [*OUTSIDER_COMMANDS, ("reset", K.JOINING_COMMAND)]
 
 
 @pytest.mark.parametrize("name, kind", COMMANDS)
@@ -77,7 +79,7 @@ def test_disconnect_is_admitted_from_outside_the_bots_channel_rule_off():
     assert sent == ["Disconnected."]
 
 
-@pytest.mark.parametrize("name, kind", COMMANDS)
+@pytest.mark.parametrize("name, kind", OUTSIDER_COMMANDS)
 def test_voice_commands_refuse_an_outsider_rule_on(name, kind):
     _, ctx, _, disconnects = prepare(name, kind, bot=PEOPLE, author="b")
     assert invoke(name, ctx) == config.USER_NOT_IN_VC_MESSAGE
