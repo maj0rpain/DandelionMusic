@@ -208,3 +208,26 @@ def no_sleep(monkeypatch):
 
     monkeypatch.setattr(asyncio, "sleep", sleep)
     return stub
+
+
+@pytest.fixture(scope="session")
+def lifecycle(tmp_path_factory):
+    """What the one run of the lifecycle probe observed.
+
+    Here rather than in test_import_inert.py, because test_loader_lanes
+    reads it too: a session fixture imported into a second module is
+    registered again there, and the probe would run twice.
+    """
+    from test_import_inert import (
+        LIFECYCLE_PROBE,
+        _observed,
+        _run_in_fresh_interpreter,
+    )
+
+    return _observed(
+        _run_in_fresh_interpreter(
+            tmp_path_factory.mktemp("lifecycle"),
+            LIFECYCLE_PROBE,
+            as_file=True,
+        )
+    )
