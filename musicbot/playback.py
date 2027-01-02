@@ -1,6 +1,6 @@
 """One guild's start/advance/stop state machine over its voice
 connection: which track is starting or playing, which comes next, and
-when the playlist backup is written.
+when the queue backup is written.
 
 Playback depends only on the narrow ports its owner injects (callables,
 a timer, a log label and the connect timeout), never on the bot, the
@@ -57,10 +57,7 @@ class VoicePort(Protocol):
 
 
 class TimerPort(Protocol):
-    """The idle timer: started with a restart flag, and reporting
-    whether it has fired."""
-
-    triggered: bool
+    """The idle timer: started with a restart flag."""
 
     async def start(self, restart: bool = False) -> None:
         pass
@@ -302,7 +299,7 @@ class Playback:
     def back(self, song: "Song"):
         """Starts `song`, the track the queue stepped back to: at once
         when nothing is playing, otherwise after the current one is
-        stopped. Then writes the backup."""
+        stopped. Then writes the queue backup."""
         if not self.is_active():
             self._spawn_start(song)
         else:
@@ -336,10 +333,8 @@ class Playback:
         self._voice_client().stop()
 
     def toggle_pause(self) -> PauseState:
-        """Writes the backup (as pause always has), then pauses a
-        playing client or resumes a paused one. A pause restarts the
-        idle timer."""
-        self.save_backup()
+        """Pauses a playing client or resumes a paused one. A pause
+        restarts the idle timer."""
         client = self._voice_client()
         if client:
             if client.is_playing():
@@ -352,11 +347,11 @@ class Playback:
         return PauseState.NOTHING_TO_PAUSE
 
     def save_backup(self):
-        """Writes the playlist backup. An idle playback with an empty
+        """Writes the queue backup. An idle playback with an empty
         queue has nothing to save, and writing it would wipe the last
-        real backup d!restore reloads. The playing flag keeps the save
-        when the last track ends on its own, so a finished queue still
-        leaves an empty backup."""
+        real queue backup d!restore reloads. The playing flag keeps the
+        save when the last track ends on its own, so a finished queue
+        still leaves an empty one."""
         if self._queue_is_empty() and not self._playing:
             return
         self._write_backup()
@@ -473,7 +468,7 @@ class Playback:
         """Nothing is left to play: the next song to start is a fresh
         one, and the idle timer starts."""
         self._playing = False
-        if not self._timer.triggered and self._voice_client():
+        if self._voice_client():
             self._spawn(self.start_idle_timer(self._humans_present()))
 
     def _mark_ended_by_us(self):
@@ -499,8 +494,8 @@ class Playback:
 
     async def _fail_track(self, song: "Song", generation: int):
         """The one failed-track path: reports `song`, drops it from the
-        queue (no rotation, no play history), writes the backup without
-        it and starts the new head, or goes idle. A start overtaken
+        queue (no rotation, no play history), writes the queue backup
+        without it and starts the new head, or goes idle. A start overtaken
         before or during the report drops and starts nothing."""
         await self._report_skipped(song)
         if self._drop_if_overtaken(generation):

@@ -200,6 +200,32 @@ def test_reset_replaces_the_controller_and_keeps_the_settings(sessions):
     assert sessions.settings(guild) is settings
 
 
+def test_reset_builds_the_new_controller_once_dispose_has_returned(
+    sessions, factory
+):
+    guild = FakeGuild(1)
+
+    async def scenario():
+        old = await sessions.get_or_create(guild)
+        disposing, disposed = asyncio.Event(), asyncio.Event()
+
+        async def held_dispose(reason):
+            disposing.set()
+            await disposed.wait()
+
+        old.dispose = held_dispose
+        reset = asyncio.ensure_future(sessions.reset(guild))
+        await disposing.wait()
+        during = list(factory.built)
+        disposed.set()
+        return old, during, await reset
+
+    old, during, new = run(scenario())
+
+    assert during == [old]
+    assert factory.built == [old, new]
+
+
 def test_a_reset_whose_factory_fails_leaves_the_guild_settings_only(
     sessions, factory
 ):
