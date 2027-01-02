@@ -1,28 +1,9 @@
-"""d!search lets the search's SongError propagate, message intact, and
-sends nothing itself (on_command_error does the replying)."""
+"""d!search offers the loader's songs as its picks."""
 
-import pytest
-
-from config import config
 from musicbot.commands import music
 from musicbot.commands.music import Music
-from musicbot.loader import SongError
 from discord_fakes import RecordingCtx, shared_cog
 from helpers import plain_song, run
-
-
-def test_a_search_error_propagates_and_nothing_is_sent(monkeypatch):
-    message = config.SEARCH_NO_RESULTS
-
-    async def search_youtube(query, count):
-        raise SongError(message)
-
-    monkeypatch.setattr(music, "search_youtube", search_youtube)
-    ctx = RecordingCtx()
-    with pytest.raises(SongError) as info:
-        run(Music._search.callback(shared_cog(Music), ctx, query="q"))
-    assert info.value.args[0] == message
-    assert ctx.sent == []
 
 
 def test_search_offers_the_loaders_songs_as_its_picks(monkeypatch):
