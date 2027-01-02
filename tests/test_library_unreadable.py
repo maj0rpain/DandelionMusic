@@ -59,7 +59,7 @@ def test_unreadable_artist_dir_is_skipped_and_sibling_indexed(
 ):
     fail_path_call(monkeypatch, "is_dir", tree / "A1")
     index = library.build_index()
-    assert list(index) == ["A2"]
+    assert index.artists() == ("A2",)
     assert_skipped(capsys.readouterr().err, tree / "A1")
 
 
@@ -69,7 +69,7 @@ def test_unreadable_album_dir_is_skipped_and_sibling_indexed(
     bad = tree / "A1" / "Al1"
     fail_path_call(monkeypatch, "is_dir", bad)
     index = library.build_index()
-    assert sorted(index["A1"]) == ["Al2"]
+    assert index.albums("A1") == ("Al2",)
     assert_skipped(capsys.readouterr().err, bad)
 
 
@@ -79,13 +79,18 @@ def test_unreadable_file_is_skipped_and_sibling_track_indexed(
     bad = tree / "A1" / "Al1" / "t1.flac"
     fail_path_call(monkeypatch, "is_file", bad)
     index = library.build_index()
-    assert [s.filename for s in index["A1"]["Al1"]] == ["t4.flac"]
+    assert [s.filename for s in index.songs("A1", "Al1")] == ["t4.flac"]
     assert_skipped(capsys.readouterr().err, bad)
 
 
-def test_unreadable_root_gives_an_empty_index(tree, monkeypatch, capsys):
+def test_unreadable_root_swaps_in_an_empty_index(tree, monkeypatch, capsys):
+    before = library.build_index()
     fail_path_call(monkeypatch, "is_dir", tree)
-    assert library.build_index() == {}
+    index = library.build_index()
+    assert not index
+    assert index.root is None
+    assert library.current() is index
+    assert index.generation == before.generation + 1
     assert_skipped(capsys.readouterr().err, tree)
 
 
@@ -94,7 +99,7 @@ def test_unlistable_artist_dir_is_skipped_and_sibling_indexed(
 ):
     fail_path_call(monkeypatch, "iterdir", tree / "A1")
     index = library.build_index()
-    assert list(index) == ["A2"]
+    assert index.artists() == ("A2",)
     assert_skipped(capsys.readouterr().err, tree / "A1")
 
 
@@ -128,8 +133,8 @@ def test_setup_hook_survives_a_failed_index_build(monkeypatch, capsys):
 def test_track_path_from_uri_is_none_for_a_file_that_cannot_be_stat(
     tree, monkeypatch, capsys
 ):
-    library.build_index()
-    uri = library.song_uri("A1", "Al1", "t1.flac")
+    index = library.build_index()
+    uri = index.path("A1", "Al1", "t1.flac").as_uri()
     assert library.track_path_from_uri(uri) is not None
     capsys.readouterr()
     bad = tree / "A1" / "Al1" / "t1.flac"
