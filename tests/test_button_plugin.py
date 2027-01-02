@@ -1,5 +1,7 @@
-"""Which links the reaction-button plugin offers a button for."""
+"""Which links the reaction-button plugin offers a button for, where it
+offers one, and what a click on it does."""
 
+import asyncio
 from types import SimpleNamespace
 
 import pytest
@@ -190,9 +192,10 @@ def test_reaction_in_a_thread_is_processed():
 
 
 def test_unresolvable_channel_does_nothing():
-    effects = react({A: SILENT_OUTCOME}, resolves=False)
+    effects = react({A: SILENT_OUTCOME}, command_channel=2, resolves=False)
     assert effects.processed == []
     assert effects.sent == []
+    assert effects.directed == []
 
 
 @pytest.mark.parametrize("kind", ["track", "album", "playlist"])
@@ -275,7 +278,55 @@ def test_no_configured_command_channel_directs_the_panel_nowhere():
     assert react({A: SILENT_OUTCOME}, command_channel=None).directed == []
 
 
-def test_an_unresolved_command_channel_directs_the_panel_nowhere():
-    effects = react({A: SILENT_OUTCOME}, command_channel=2, resolves=False)
+BUTTON = "\N{MUSICAL NOTE}"
 
-    assert effects.directed == []
+
+def offered(channel, *, command_channel=None):
+    """The reactions the bot adds under a supported link posted in
+    `channel`."""
+    guild = VoiceGuild()
+    sett = admission_settings(
+        button_emote=BUTTON, command_channel=command_channel
+    )
+    bot = make_bot(settings={guild: sett})
+    bot.user = object()
+    reactions = []
+
+    async def add_reaction(emoji):
+        reactions.append(emoji)
+
+    message = SimpleNamespace(
+        guild=guild,
+        author=object(),
+        channel=channel,
+        content=YOUTUBE,
+        add_reaction=add_reaction,
+    )
+
+    async def scenario():
+        bot.absolutely_ready = asyncio.get_running_loop().create_future()
+        bot.absolutely_ready.set_result(True)
+        await Button(bot).on_message(message)
+
+    run(scenario())
+    return reactions
+
+
+def test_no_button_is_offered_outside_the_command_channel():
+    elsewhere = SimpleNamespace(id=3)
+    assert offered(elsewhere, command_channel=str(CMD_CHANNEL)) == []
+
+
+def test_no_button_is_offered_in_a_thread_under_the_command_channel():
+    thread = SimpleNamespace(id=3, parent_id=CMD_CHANNEL)
+    assert offered(thread, command_channel=str(CMD_CHANNEL)) == []
+
+
+def test_a_button_is_offered_in_the_command_channel():
+    channel = SimpleNamespace(id=CMD_CHANNEL)
+    assert offered(channel, command_channel=str(CMD_CHANNEL)) == [BUTTON]
+
+
+def test_a_button_is_offered_anywhere_with_no_command_channel():
+    anywhere = SimpleNamespace(id=3)
+    assert offered(anywhere, command_channel=None) == [BUTTON]

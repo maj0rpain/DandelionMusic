@@ -19,7 +19,7 @@ from discord.ext.commands.view import StringView
 
 from config import config
 from musicbot.commands.general import General, _unmatched_word
-from musicbot.settings import SETTINGS
+from musicbot.setting_descriptors import SETTINGS
 from musicbot.utils import CheckError
 from setting_fakes import (
     FakeDbSession,
@@ -224,6 +224,7 @@ def test_a_plain_member_still_gets_the_settings_embed(text):
 
     assert error is None
     [(content, embed)] = sent
+    assert content is None
     assert isinstance(embed, discord.Embed)
 
 
@@ -251,16 +252,6 @@ def test_an_unknown_word_is_an_error_with_no_embed_and_no_change():
     assert sent == []
     assert stored_values(sett) == before
     assert FakeDbSession.commits == 0
-
-
-@pytest.mark.parametrize("text", ["", "show"])
-def test_bare_and_show_send_exactly_the_settings_embed(text):
-    sent, error, sett = invoke(text)
-
-    assert error is None
-    [(content, embed)] = sent
-    assert content is None
-    assert isinstance(embed, discord.Embed)
 
 
 @pytest.mark.parametrize("alias", ["settings", "set"])

@@ -1,5 +1,8 @@
 """Admission on a real MusicBot: on_ready's sweep and on_guild_join leave
-every guild the whitelist does not admit and register the rest."""
+every guild the whitelist does not admit and register the rest, and
+on_guild_join auto-joins the guild it registered."""
+
+import pytest
 
 from db_seam import run_musicbot
 from developer_fakes import LeavingGuild
@@ -89,3 +92,47 @@ def test_join_logs_a_failed_leave_and_does_not_register(monkeypatch, capsys):
     err = capsys.readouterr().err
     assert registered == []
     assert_logged_with_traceback(err, "Leaving guild bad failed:")
+
+
+def test_join_runs_the_auto_join_of_the_guild_it_registered(monkeypatch):
+    out = run_musicbot(
+        monkeypatch,
+        [1],
+        scenario=lambda bot: bot.on_guild_join(LeavingGuild(1)),
+    )
+    assert out.registered == [1]
+    assert out.auto_joined == [1]
+
+
+def test_join_runs_no_auto_join_for_an_unadmitted_guild(monkeypatch):
+    guild = LeavingGuild(2)
+    out = run_musicbot(
+        monkeypatch, [1], scenario=lambda bot: bot.on_guild_join(guild)
+    )
+    assert guild.left
+    assert out.auto_joined == []
+
+
+def test_join_propagates_a_failed_registration_without_an_auto_join(
+    monkeypatch,
+):
+    async def scenario(bot):
+        with pytest.raises(RuntimeError, match="db down"):
+            await bot.on_guild_join(LeavingGuild(1))
+
+    out = run_musicbot(monkeypatch, [1], scenario=scenario, fail_register={1})
+    assert out.auto_joined == []
+
+
+def test_join_propagates_an_error_escaping_the_auto_join(monkeypatch):
+    async def escape(guild):
+        raise RuntimeError("join step broke")
+
+    async def scenario(bot):
+        with pytest.raises(RuntimeError, match="join step broke"):
+            await bot.on_guild_join(LeavingGuild(1))
+
+    out = run_musicbot(
+        monkeypatch, [1], scenario=scenario, on_auto_join=escape
+    )
+    assert out.registered == [1]

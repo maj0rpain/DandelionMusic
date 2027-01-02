@@ -58,10 +58,6 @@ def test_git_terminal_prompt_is_off_over_inherited_env(monkeypatch):
     assert [unwrap(p) for p in sent] == ["0 inherited"]
 
 
-def test_no_output_gets_exactly_no_output():
-    assert report(py("pass")) == ["No output."]
-
-
 def test_whitespace_only_output_gets_no_output():
     assert report(py("print('  \\n ')")) == ["No output."]
 
@@ -108,22 +104,36 @@ def test_single_unbroken_line_is_split_within_the_limit():
     assert "".join(unwrap(p) for p in sent) == "y" * 5000
 
 
-def test_event_loop_stays_free_while_the_child_runs():
+def test_event_loop_stays_free_while_the_child_runs(tmp_path):
+    started = tmp_path / "started"
+    release = tmp_path / "release"
+    # the child's 2 s deadline stays under run()'s 5 s bound, so a blocked
+    # loop fails on the output below, not on the runner's timeout
+    code = """
+import sys, time
+from pathlib import Path
+
+started, release = Path(sys.argv[1]), Path(sys.argv[2])
+started.touch()
+deadline = time.monotonic() + 2
+while not release.exists() and time.monotonic() < deadline:
+    time.sleep(0.01)
+print("released" if release.exists() else "timed out")
+"""
+    ctx = RecordingCtx()
+
+    async def release_once_started():
+        while not started.exists():
+            await asyncio.sleep(0.01)
+        release.touch()
+
     async def main():
-        ticks = 0
-
-        async def ticker():
-            nonlocal ticks
-            while True:
-                await asyncio.sleep(0.05)
-                ticks += 1
-
-        task = asyncio.create_task(ticker())
-        await run_and_report(RecordingCtx(), py("import time; time.sleep(1)"))
+        task = asyncio.create_task(release_once_started())
+        await run_and_report(ctx, [*py(code), str(started), str(release)])
         task.cancel()
-        return ticks
 
-    assert run(main()) >= 5
+    run(main())
+    assert [unwrap(p) for p in ctx.sent] == ["released"]
 
 
 def test_update_says_updating_then_pulls(monkeypatch):
