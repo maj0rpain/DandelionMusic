@@ -50,8 +50,20 @@ class TestScore:
         assert score("the", "The Beatles") > score("the", "Theo")
 
     def test_containment_beats_the_bare_ratio(self):
-        # difflib alone rates this 0.63; the containment floor lifts it
-        assert score("computer", "OK Computer") > 0.63
+        # The example pair of the _score docstring: when the figure or
+        # a floor assertion fails here, correct that docstring too.
+        query, candidate = "bow", "In Rainbows"
+        folded = candidate.casefold()
+        # the candidate first, as _score has it: ratio() isn't symmetric
+        bare_ratio = difflib.SequenceMatcher(
+            None, folded, query.casefold()
+        ).ratio()
+        # a fragment, not a whole word, so the word tier can't take it
+        assert not library._word_pattern(query.casefold()).search(folded)
+        assert round(bare_ratio, 2) == 0.43
+        assert bare_ratio < library._SCORE_FLOOR
+        assert score(query, candidate) >= library._SCORE_FLOOR
+        assert score(query, candidate) > bare_ratio
 
     def test_unrelated_candidate_falls_below_the_floor(self):
         assert score("zzzzz", "OK Computer") < library._SCORE_FLOOR
