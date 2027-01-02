@@ -17,16 +17,6 @@ if TYPE_CHECKING:
 
 
 class Song:
-    # class-level, so a Song unpickled from a queue backup written
-    # before songs carried a SavedEntry reads as having none
-    saved_entry: Optional[SavedEntry] = None
-    # when the loader extracted this song's stream url; class-level for
-    # the same reason - a song from an old backup reads as unstamped
-    extracted_at: Optional[datetime.datetime] = None
-    # the info dict `yt-dlp --load-info-json` needs to download
-    # the chosen format, for a piped song; class-level likewise
-    download_info: Optional[dict] = None
-
     def __init__(
         self,
         host: SiteTypes,
@@ -46,17 +36,21 @@ class Song:
         self.duration = duration
         self.thumbnail = thumbnail
         self.saved_entry = saved_entry
+        # when the loader extracted this song's stream url
+        self.extracted_at: Optional[datetime.datetime] = None
+        # the info dict `yt-dlp --load-info-json` needs to download
+        # the chosen format, for a piped song
+        self.download_info: Optional[dict] = None
 
     @property
     def duration(self) -> Optional[int]:
-        """Whole seconds, or None when unknown. Read through the rule
-        too, so a song restored from an old backup (whose instance dict
-        holds the raw value) reads correctly."""
-        return whole_seconds(self.__dict__.get("duration"))
+        """Whole seconds, or None when unknown."""
+        return self.__dict__["duration"]
 
     @duration.setter
     def duration(self, value: Optional[float]) -> None:
-        self.__dict__["duration"] = whole_seconds(value)
+        # a length that rounds to zero is as unknown as a zero one
+        self.__dict__["duration"] = whole_seconds(value) or None
 
     @property
     def piped(self) -> bool:
