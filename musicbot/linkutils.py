@@ -123,7 +123,7 @@ EXTRACTORS = gen_extractor_classes()
 # The extractors every yt-dlp instance the bot starts may use: all but the
 # generic one, which fetches any url it is given. Read by the worker's
 # downloader (loader.py) and the piped download process
-# (audiocontroller.py).
+# (audio_source.py).
 ALLOWED_EXTRACTORS = ("default", "-generic")
 YT_IE = next(ie for ie in EXTRACTORS if ie.IE_NAME == "youtube")
 headers = {}

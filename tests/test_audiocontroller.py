@@ -9,7 +9,6 @@ directory set to tmp_path so the controller's backup/ lands there.
 import asyncio
 import inspect
 import pickle
-import subprocess
 import sys
 import threading
 import types
@@ -54,6 +53,7 @@ from helpers import (
     assert_logged_with_traceback,
     attribute_names,
     imported_names,
+    names_taken_from,
     run,
 )
 
@@ -810,10 +810,13 @@ def _queue_saved_playlist_song(controller, from_saved_playlist=True):
     run, and returns the saved playlist's entries and the queue."""
 
     async def queue_and_preload(ac, factory):
+        # imported now, so it is the one the controller uses
+        from musicbot.linkutils import SiteTypes
+
         await controller.enqueue(
             [
                 ac.Song(
-                    ac.SiteTypes.YT_DLP,
+                    SiteTypes.YT_DLP,
                     SAVED_URL,
                     title="fresh title",
                     saved_entry=(
@@ -2616,6 +2619,13 @@ def test_the_controller_imports_nothing_from_discord_ui():
     assert "discord.ui" not in attribute_names(module)
 
 
+def test_the_controller_takes_only_open_source_to_build_a_source():
+    import musicbot.audiocontroller as module
+
+    assert "subprocess" not in imported_names(module)
+    assert names_taken_from(module, "musicbot.audio_source") == {"open_source"}
+
+
 # --- the expired-token regression: the real panel over a channel whose
 # send raises 50027 never stalls playback ---
 
@@ -2655,224 +2665,6 @@ def test_a_failed_skipped_notice_still_lets_the_queue_advance(
     assert _played(real) == ["next"]
     assert "slow" not in _titles(real)
     assert _titles(real)[0] == "next"
-
-
-def _custom_song(controller):
-    ac = sys.modules[type(controller).__module__]
-    return ac.Song(
-        ac.SiteTypes.CUSTOM,
-        "https://example.invalid/custom",
-        url="https://example.invalid/custom.mp3",
-        title="custom",
-    )
-
-
-def test_a_custom_song_opens_only_the_http_protocol_stack(
-    controller, monkeypatch
-):
-    _fake_ffmpeg(monkeypatch)
-    source = controller._make_source(_custom_song(controller))
-
-    before = source.original.kwargs["before_options"]
-    assert source.original.url == "https://example.invalid/custom.mp3"
-    assert "-protocol_whitelist http,https,tcp,tls,crypto" in before
-    assert "-reconnect 1" in before
-
-
-def test_a_piped_song_reads_ffmpeg_from_a_pipe_with_no_reconnect(
-    controller, monkeypatch
-):
-    _fake_ffmpeg(monkeypatch)
-    source = controller._make_source(_song(controller, "piped"))
-
-    kwargs = source.original.kwargs
-    assert "pipe" not in kwargs
-    assert kwargs["before_options"] == "-protocol_whitelist pipe,fd"
-
-
-@pytest.mark.parametrize(
-    "host, piped",
-    [
-        ("YT_DLP", True),
-        ("SPOTIFY", True),
-        ("NOT_URL", True),
-        ("CUSTOM", False),
-        ("LOCAL_LIBRARY", False),
-    ],
-)
-def test_make_source_pipes_every_host_but_custom_and_local(
-    controller, monkeypatch, host, piped
-):
-    import discord
-
-    _fake_ffmpeg(monkeypatch)
-    ac = sys.modules["musicbot.audiocontroller"]
-    song = ac.Song(
-        ac.SiteTypes[host],
-        "https://example.invalid/page",
-        url="https://example.invalid/stream",
-        title=host,
-    )
-    song.download_info = {"url": "https://example.invalid/stream"}
-
-    source = controller._make_source(song)
-
-    assert isinstance(source, discord.PCMVolumeTransformer)
-    assert isinstance(source.original, ac._PipedSource) is piped
-    assert source.original.url == "https://example.invalid/stream"
-
-
-def test_a_piped_ffmpeg_takes_the_download_as_its_process_stdin(monkeypatch):
-    """No pipe=True writer thread: ffmpeg reads `-` straight from the
-    stdin it is spawned with."""
-    import discord
-
-    ac = sys.modules["musicbot.audiocontroller"]
-    spawned = []
-
-    class Recording(discord.AudioSource):
-        def __init__(self, source, **kwargs):
-            self.source, self.kwargs = source, kwargs
-            self._spawn_process(["ffmpeg"], stdin=subprocess.DEVNULL)
-
-        def _spawn_process(self, args, **subprocess_kwargs):
-            spawned.append(subprocess_kwargs)
-
-    monkeypatch.setattr(discord, "FFmpegPCMAudio", Recording)
-    download_stdout = object()
-    source = ac._piped_ffmpeg(download_stdout, options="-loglevel error")
-
-    assert source.source == "-"
-    assert "pipe" not in source.kwargs
-    assert spawned == [{"stdin": download_stdout}]
-
-
-def _popen_spy(monkeypatch, stdin_error=None):
-    import subprocess
-
-    ac = sys.modules["musicbot.audiocontroller"]
-    calls = []
-
-    class Stdin:
-        def __init__(self):
-            self.written = b""
-            self.closed = False
-
-        def write(self, data):
-            if stdin_error:
-                raise stdin_error
-            self.written += data
-
-        def close(self):
-            self.closed = True
-
-    class Process:
-        def __init__(self, args, **kwargs):
-            calls.append((args, kwargs))
-            self.stdin = Stdin()
-            self.stdout = object()
-
-    monkeypatch.setattr(subprocess, "Popen", Process)
-    return ac, calls
-
-
-def test_the_download_runs_yt_dlp_with_the_info_json_on_its_stdin(
-    monkeypatch,
-):
-    import json
-
-    ac, calls = _popen_spy(monkeypatch)
-    process = ac._start_download({"id": "x", "url": "https://s/x"})
-
-    args, kwargs = calls[0]
-    assert args == [
-        sys.executable,
-        "-m",
-        "yt_dlp",
-        "--quiet",
-        "--no-progress",
-        "--use-extractors",
-        "default,-generic",
-        "--load-info-json",
-        "-",
-        "-o",
-        "-",
-    ]
-    assert "stderr" not in kwargs
-    assert kwargs["stdout"] == __import__("subprocess").PIPE
-    assert json.loads(process.stdin.written) == {
-        "id": "x",
-        "url": "https://s/x",
-    }
-    assert process.stdin.closed
-
-
-def test_a_stdin_write_to_an_exited_yt_dlp_is_swallowed(monkeypatch):
-    ac, _ = _popen_spy(monkeypatch, stdin_error=BrokenPipeError())
-
-    assert ac._start_download({"id": "x"}).stdout is not None
-
-
-def test_cleaning_up_a_piped_source_kills_and_reaps_yt_dlp(
-    controller, monkeypatch
-):
-    _fake_ffmpeg(monkeypatch)
-    started = _recording_downloads(monkeypatch)
-    source = controller._make_source(_song(controller, "piped"))
-    source.cleanup()
-
-    assert (started[0].killed, started[0].waited) == (True, True)
-
-
-def test_a_failed_ffmpeg_build_kills_and_reaps_yt_dlp(controller, monkeypatch):
-    import discord
-
-    started = _recording_downloads(monkeypatch)
-
-    def refuse(*args, **kwargs):
-        raise discord.ClientException("ffmpeg was not found.")
-
-    monkeypatch.setattr(
-        sys.modules["musicbot.audiocontroller"], "_piped_ffmpeg", refuse
-    )
-
-    with pytest.raises(discord.ClientException):
-        controller._make_source(_song(controller, "piped"))
-    assert (started[0].killed, started[0].waited) == (True, True)
-
-
-def test_a_song_without_download_info_starts_no_yt_dlp(
-    controller, monkeypatch, capsys
-):
-    _fake_ffmpeg(monkeypatch)
-    ac = sys.modules["musicbot.audiocontroller"]
-
-    def start(info):
-        raise AssertionError("no process expected")
-
-    monkeypatch.setattr(ac, "_start_download", start)
-    song = _song(controller, "bare")
-    song.download_info = None
-    source = controller._make_source(song)
-
-    assert source.original.url is subprocess.DEVNULL
-    assert "no download info" in capsys.readouterr().err
-
-
-def test_a_local_library_song_opens_only_file(controller, monkeypatch):
-    _fake_ffmpeg(monkeypatch)
-    ac = sys.modules[type(controller).__module__]
-    song = ac.Song(
-        ac.SiteTypes.LOCAL_LIBRARY,
-        "file:///music/a.mp3",
-        url="/music/a.mp3",
-        title="local",
-    )
-    source = controller._make_source(song)
-
-    assert source.original.kwargs["before_options"] == (
-        "-protocol_whitelist file"
-    )
 
 
 class _UnregisteringVoiceClient(PlaybackVoiceClient):
@@ -3983,6 +3775,33 @@ def test_a_volume_change_reaches_the_wrapped_source(controller, monkeypatch):
     assert given.volume == 0.25
     assert len(built) == 1
     assert built[0].volume == 0.25
+
+
+def test_a_track_started_after_a_volume_change_has_the_new_volume(
+    controller, monkeypatch
+):
+    _fake_ffmpeg(monkeypatch)
+    _queue(controller, "first")
+    controller.set_volume(25)
+
+    _run(controller, lambda: _start_playing(controller))
+
+    assert controller.guild.voice_client.source.volume == 0.25
+
+
+def test_a_piped_song_without_download_info_logs_the_guild_s_label(
+    controller, monkeypatch, capsys
+):
+    _fake_ffmpeg(monkeypatch)
+    (song,) = _queue(controller, "bare")
+    song.download_info = None
+
+    _run(controller, lambda: _start_playing(controller))
+
+    assert (
+        "'guild 1234' (1234): no download info for 'bare';"
+        " it will play no audio\n"
+    ) in capsys.readouterr().err
 
 
 # -- requests while the bot is disconnecting --------------------------------
