@@ -20,7 +20,7 @@ from musicbot import library
 from musicbot.message_link import CheckedTrack, is_message_link
 from musicbot.audiotags import nice_title, read_tags
 from musicbot.song import LoadResult, Song
-from musicbot.utils import wrap_stdio
+from musicbot.stdio import wrap_stdio
 from musicbot.linkutils import (
     ALLOWED_EXTRACTORS,
     YT_IE,

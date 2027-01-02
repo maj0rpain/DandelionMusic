@@ -7,7 +7,8 @@ from discord.ext import commands
 
 from config import config
 from musicbot.bot import MusicBot
-from musicbot.utils import check_dependencies, wrap_stdio
+from musicbot.dependencies import check_dependencies
+from musicbot.stdio import wrap_stdio
 
 # discord.py's phrasing for "your code raised and I caught it" -
 # every such call site starts its message this way (View items and
