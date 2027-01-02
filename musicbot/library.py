@@ -10,7 +10,7 @@ from typing import Dict, List, NamedTuple, Optional, Tuple, TypeVar
 from urllib.parse import unquote_to_bytes
 
 from config import config
-from musicbot.audiotags import nice_title, read_tags
+from musicbot.audiotags import AudioTags, nice_title, read_tags
 
 
 class LibrarySong(NamedTuple):
@@ -33,6 +33,30 @@ _index: LibraryIndex = {}
 _root: Optional[Path] = None
 # bumped by build_index right after a new index is swapped in
 _generation = 0
+
+
+class _Fingerprint(NamedTuple):
+    size: int  # bytes
+    mtime_ns: int
+
+
+class _Remembered(NamedTuple):
+    fingerprint: _Fingerprint
+    song: LibrarySong
+
+
+# What a build remembers of its files, by whole path as walked (a str,
+# because Path equality ignores case on Windows, and a renamed file
+# must not match). The unchanged-file rule: a file is unchanged when
+# the record of the last swapped-in index holds its path with the same
+# size and modification time; its song is then reused and its tags are
+# not read.
+_Record = Dict[str, _Remembered]
+
+# The record of the last swapped-in index. Never changed in place:
+# build_index fills a new one and swaps it in with the index. In memory
+# only, so the first build after a start reads every file.
+_record: _Record = {}
 
 
 _WALK_WARNING = "library: skipping unreadable"
@@ -77,11 +101,9 @@ def _safe_is_file(path: Path) -> bool:
     return _guarded(Path.is_file, path, _WALK_WARNING, False)
 
 
-def _make_song(path: Path) -> LibrarySong:
-    """One tag read per file, reused for both the display title and
-    the browse-time statistics - the walk is already the expensive
-    part of an index build, so nothing here costs extra I/O."""
-    tags = read_tags(path)
+def _make_song(path: Path, tags: AudioTags) -> LibrarySong:
+    """The file's one tag read serves both the display title and the
+    browse-time statistics, so nothing here costs extra I/O."""
     return LibrarySong(
         filename=path.name,
         title=nice_title(tags, fallback=path.stem),
@@ -93,6 +115,38 @@ def _make_song(path: Path) -> LibrarySong:
         sample_rate=tags.sample_rate,
         bit_depth=tags.bit_depth,
     )
+
+
+def _fingerprint(path: Path) -> Optional[_Fingerprint]:
+    """None when the file cannot be stat'ed. Nothing is printed then:
+    the file is still indexed, only not remembered."""
+    try:
+        stat = path.stat()
+    except OSError:
+        return None
+    return _Fingerprint(stat.st_size, stat.st_mtime_ns)
+
+
+def _song_for(path: Path, last: _Record, new: _Record) -> LibrarySong:
+    """The song of a file the walk took: reused from the last record
+    when the file is unchanged, else made from a tag read. Adds the
+    file to the new record, unless its stat failed or its tag read
+    yielded nothing (a failed read looks the same as a corrupt file),
+    so that the next build reads it again."""
+    key = str(path)
+    # taken before the tag read, so that a file rewritten during the
+    # read shows as changed on the next build
+    fingerprint = _fingerprint(path)
+    remembered = last.get(key)
+    if remembered is not None and remembered.fingerprint == fingerprint:
+        new[key] = remembered
+        return remembered.song
+    tags = read_tags(path)
+    song = _make_song(path, tags)
+    read_something = any(field is not None for field in tags)
+    if fingerprint is not None and read_something:
+        new[key] = _Remembered(fingerprint, song)
+    return song
 
 
 async def build_index_async() -> LibraryIndex:
@@ -107,9 +161,12 @@ def build_index() -> LibraryIndex:
     """Synchronous - only call directly from a thread/process executor
     (via build_index_async) or from non-async test scripts. Walks
     config.MUSIC_LIBRARY_PATH (expected layout:
-    Artist/Album/song.ext) and rebuilds the in-memory index.
+    Artist/Album/song.ext) and rebuilds the in-memory index, reusing
+    the song of every unchanged file (the rule is at _Record).
     Returns the new index."""
-    global _index, _root, _generation
+    global _index, _root, _generation, _record
+    last_record = _record
+    new_record: _Record = {}
     new_index: LibraryIndex = {}
     root = (
         Path(config.MUSIC_LIBRARY_PATH) if config.MUSIC_LIBRARY_PATH else None
@@ -137,7 +194,7 @@ def build_index() -> LibraryIndex:
                 # kept in _safe_iterdir's filename order (not by the
                 # tag-derived title) so track-number-prefixed filenames
                 # ("01 - ...", "02 - ...") keep their natural album order
-                songs = [_make_song(f) for f in files]
+                songs = [_song_for(f, last_record, new_record) for f in files]
                 if songs:
                     albums[album_dir.name] = songs
             if albums:
@@ -149,6 +206,7 @@ def build_index() -> LibraryIndex:
 
     _index = new_index
     _root = new_root
+    _record = new_record
     _generation += 1
     return _index
 
