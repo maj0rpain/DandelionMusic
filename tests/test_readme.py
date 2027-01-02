@@ -55,6 +55,34 @@ def _stale_mentions(text):
     ]
 
 
+def _without_slash_variant():
+    """The name of every registered top-level command that has no app
+    command: a plain prefix command lacks the attribute altogether, and
+    `with_app_command=False` leaves it None on a hybrid command and the
+    falsy MISSING on a hybrid group."""
+    return {
+        command.name
+        for command in _commands()
+        if not getattr(command, "app_command", None)
+    }
+
+
+def _slash_note_errors(text):
+    """How the one line of text about commands with no slash variant
+    differs from the registered commands."""
+    [note] = [x for x in text.splitlines() if "slash variant" in x]
+    noted = set(re.findall(r"d!([\w-]+)", note))
+    expected = _without_slash_variant()
+    missing = [f"d!{n} is missing" for n in sorted(expected - noted)]
+    wrong = [f"d!{n} is wrongly named" for n in sorted(noted - expected)]
+    return missing + wrong
+
+
+def _slash_note(names):
+    listed = ", ".join(f"`d!{name}`" for name in names)
+    return f"* Note that {listed} have no slash variant."
+
+
 def _setting_section():
     start = README.index("d!settings / d!setting / d!set")
     return README[start : README.index("d!connect / d!c / d!cc", start)]
@@ -91,6 +119,24 @@ def test_stale_subcommand_mentions_are_reported():
 
 def test_readme_names_no_stale_subcommand():
     assert _stale_mentions(README) == []
+
+
+def test_slash_note_leaving_out_a_command_is_reported():
+    left_out, *named = sorted(_without_slash_variant())
+    assert _slash_note_errors(_slash_note(named)) == [
+        f"d!{left_out} is missing"
+    ]
+
+
+def test_slash_note_naming_a_hybrid_command_is_reported():
+    named = [*sorted(_without_slash_variant()), "play"]
+    assert _slash_note_errors(_slash_note(named)) == [
+        "d!play is wrongly named"
+    ]
+
+
+def test_readme_names_exactly_the_commands_with_no_slash_variant():
+    assert _slash_note_errors(README) == []
 
 
 def test_setting_section_says_what_reset_means():
