@@ -67,11 +67,13 @@ def _stale_mentions(text):
 
 def _without_slash_variant():
     """The name of every registered top-level command that has no app
-    command; a plain prefix command lacks the attribute altogether."""
+    command: a plain prefix command lacks the attribute altogether, and
+    `with_app_command=False` leaves it None on a hybrid command and the
+    falsy MISSING on a hybrid group."""
     return {
         command.name
         for command in _commands()
-        if getattr(command, "app_command", None) is None
+        if not getattr(command, "app_command", None)
     }
 
 
