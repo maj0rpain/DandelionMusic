@@ -237,6 +237,7 @@ d!library refresh / d!lib refresh
 ```
 
 * Rescans `MUSIC_LIBRARY_PATH` and rebuilds the browsable library index.
+* Reads the tags only of files that are new, whose size or modification time changed, or whose last tag read yielded nothing; every other file keeps what the bot already read. Restarting the bot reads every file again, so do that when a tag edit does not show after a refresh.
 * Bot owner only - adding music files to the library means access to the host itself, so a DJ has no reason to rescan it.
 
 
