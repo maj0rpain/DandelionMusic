@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING
 
 import discord
 
-from musicbot.linkutils import ALLOWED_REMOTE_SCHEMES, SiteTypes
+from musicbot.urltext import ALLOWED_REMOTE_SCHEMES, SiteTypes
 
 if TYPE_CHECKING:
     from musicbot.song import Song
