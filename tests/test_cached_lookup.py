@@ -139,6 +139,21 @@ def test_the_backend_is_called_again_once_the_cooldown_passes():
     assert backend.calls == ["Radiohead", "Radiohead"]
 
 
+def test_one_keys_cooldown_does_not_refuse_another_key():
+    clock = FakeClock()
+    backend = FakeBackend({"Radiohead": RuntimeError("x"), "Bjork": "info"})
+    cached = lookup(backend, cooldown=60, clock=clock)
+
+    async def scenario():
+        await cached.get("Radiohead")
+        backend.results["Radiohead"] = "info"
+        clock.now += 59
+        return await cached.get("Bjork"), await cached.get("Radiohead")
+
+    assert run(scenario()) == ("info", None)
+    assert backend.calls == ["Radiohead", "Bjork"]
+
+
 def test_a_successful_no_match_is_cached_and_not_refetched():
     backend = FakeBackend({})
     cached = lookup(backend)
