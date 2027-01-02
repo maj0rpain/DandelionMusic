@@ -79,7 +79,10 @@ async def serving():
         yield server
     finally:
         await server.close()
-        await linkutils.stop()
+        # Not linkutils.stop(), on purpose: it also sleeps half a second after
+        # closing. stop() still runs against a real session in
+        # test_worker_network_limits.py's HTTP-timeout test.
+        await linkutils.get_session().close()
 
 
 @pytest.fixture

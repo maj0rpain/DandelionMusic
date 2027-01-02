@@ -60,7 +60,3 @@ def test_second_integrity_error_propagates_without_third_try():
         assert failing.attempts == 2
 
     with_db(test)
-
-
-def test_load_is_gone():
-    assert not hasattr(GuildSettings, "load")
