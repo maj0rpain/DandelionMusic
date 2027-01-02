@@ -15,7 +15,7 @@ import types
 
 from musicbot.library import LocalTrack
 
-from discord_fakes import admission_without_join
+from discord_fakes import admission_without_join, shared_cog
 from helpers import run
 
 
@@ -293,7 +293,8 @@ def shown_playlist_pages(monkeypatch, entries, playlist="p"):
     monkeypatch.setattr(playlists, "get", get)
     monkeypatch.setattr(music, "SimplePaginator", Paginator)
     ctx, _ = command_ctx()
-    run(music.Music._playlist_show.callback(music.Music(None), ctx, playlist))
+    cog = shared_cog(music.Music)
+    run(music.Music._playlist_show.callback(cog, ctx, playlist))
     return shown
 
 

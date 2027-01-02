@@ -5,6 +5,7 @@ from musicbot import playlists
 from musicbot.commands.music import Music
 
 from controller_helpers import command_ctx, shown_playlist_pages
+from discord_fakes import shared_cog
 from helpers import run, utf16_units
 
 
@@ -14,7 +15,7 @@ def _sent_by_playlist_list(monkeypatch, names):
 
     monkeypatch.setattr(playlists, "list_names", list_names)
     ctx, sent = command_ctx()
-    run(Music._playlist_list.callback(Music(None), ctx))
+    run(Music._playlist_list.callback(shared_cog(Music), ctx))
     return sent
 
 
@@ -45,7 +46,7 @@ def _sent_by_history(controller, names):
     for name in names:
         controller.playlist.add_name(name)
     ctx, sent = command_ctx(controller)
-    run(Music._history.callback(Music(None), ctx))
+    run(Music._history.callback(shared_cog(Music), ctx))
     return sent
 
 
