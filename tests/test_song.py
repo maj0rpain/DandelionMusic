@@ -8,7 +8,7 @@ from config import config
 
 from musicbot import song as song_module
 from musicbot.playlists import PlaylistRef, SavedEntry
-from musicbot.song import LoadResult, Song
+from musicbot.song import LoadResult, Song, songs_embed
 from musicbot.urltext import SiteTypes
 
 from helpers import imported_names
@@ -152,6 +152,28 @@ def test_updating_with_a_missing_duration_keeps_the_stored_one(update):
 )
 def test_every_remote_song_but_a_custom_link_is_piped(host, piped):
     assert Song(host, "https://example.invalid/x").piped is piped
+
+
+def test_songs_embed_numbers_songs_and_links_all_but_local_ones():
+    embed = songs_embed(
+        "Queue",
+        [
+            Song(SiteTypes.YT_DLP, "https://example.com/a", title="A song"),
+            Song(SiteTypes.YT_DLP, "https://example.com/b?x=1"),
+            Song(
+                SiteTypes.LOCAL_LIBRARY,
+                "file:///music/tune.flac",
+                title="A local tune",
+            ),
+        ],
+    )
+
+    assert embed.title == "Queue"
+    assert [(f.name, f.value) for f in embed.fields] == [
+        ("1.", "[A song](https://example.com/a)"),
+        ("2.", "[example.com/b?x=1](https://example.com/b?x=1)"),
+        ("3.", "A local tune"),
+    ]
 
 
 def test_song_imports_playlists_for_type_checking_only():

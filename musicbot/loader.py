@@ -13,6 +13,7 @@ from multiprocessing import get_context as mp_context
 from typing import Dict, List, Optional, Union
 
 from yt_dlp import YoutubeDL
+from yt_dlp.extractor.generic import GenericIE
 from yt_dlp.utils import DownloadError
 
 from config import config
@@ -20,10 +21,12 @@ from musicbot import library
 from musicbot.message_link import CheckedTrack, is_message_link, named_message
 from musicbot.audiotags import nice_title, read_tags
 from musicbot.song import LoadResult, Song
-from musicbot.utils import wrap_stdio
+from musicbot.stdio import wrap_stdio
 from musicbot.linkutils import (
+    ALLOWED_EXTRACTORS,
+    YT_IE,
+    YT_SEARCH_IE,
     ExtractorT,
-    get_ie,
     SpotifyTrack,
     SpotifyTracks,
     fetch_spotify,
@@ -87,16 +90,27 @@ def admits_link(url: str) -> bool:
     )
 
 
+class _Downloader(YoutubeDL):
+    """Keeps the generic extractor out of reach of every url, once
+    `allowed_extractors` has left it out at the start."""
+
+    def get_info_extractor(self, ie_key):
+        """As the base method, but the generic extractor is made afresh
+        and never registered: the base method would add it for the rest of
+        the worker's life. yt-dlp asks for it for a playlist entry keyed
+        `Generic` and to find the embeds in a page already fetched."""
+        if ie_key == GenericIE.ie_key():
+            return GenericIE(self)
+        return super().get_info_extractor(ie_key)
+
+
 def _new_downloader() -> YoutubeDL:
-    return YoutubeDL(
+    return _Downloader(
         {
             "format": "bestaudio/best",
             "extract_flat": "in_playlist",
             "noplaylist": True,
-            # default_search shouldn't be needed as long as
-            # we don't pass plain text to the downloader.
-            # still leaving it just in case
-            "default_search": "auto",
+            "allowed_extractors": list(ALLOWED_EXTRACTORS),
             "cookiefile": config.COOKIE_PATH,
             "quiet": True,
             "extractor_args": {
@@ -193,9 +207,7 @@ class Preload(Enum):
     EXTRACTED = "extracted"
 
 
-def extract_info(url: str, ie: Optional[ExtractorT] = None) -> Optional[dict]:
-    if ie is None:
-        ie = get_ie(url)
+def extract_info(url: str, ie: ExtractorT) -> Optional[dict]:
     try:
         return _downloader.extract_info(url, False, ie.ie_key())
     except DownloadError:
@@ -222,7 +234,7 @@ def _search_youtube(title: str, count: int = 1) -> list[dict]:
     SONGINFO_ERROR when extraction failed, or SEARCH_NO_RESULTS when
     nothing was found."""
 
-    r = extract_info(f"ytsearch{count}:{title}")
+    r = extract_info(f"ytsearch{count}:{title}", YT_SEARCH_IE)
 
     if r is None:
         raise SongError(config.SONGINFO_ERROR)
@@ -329,7 +341,7 @@ def _search_track(query: str) -> dict:
     flat (a watch link, no stream), so it is extracted for the song's
     stream. Raises SongError with SONGINFO_ERROR when that fails."""
     hit = _search_youtube(query)[0]
-    data = extract_info(hit["url"])
+    data = extract_info(hit["url"], YT_IE)
     if data is None:
         raise SongError(config.SONGINFO_ERROR)
     return data
