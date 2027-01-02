@@ -48,7 +48,7 @@ from controller_seam import (
     controller_seam,
 )
 from db_seam import in_memory_db
-from discord_fakes import shared_cog
+from discord_fakes import VoiceGuild, shared_cog
 from helpers import (
     attribute_names,
     fail_backup_writes,
@@ -2674,6 +2674,16 @@ def test_a_disconnect_tells_the_panel_that_playback_ended(controller):
     _run(controller, lambda: controller.udisconnect("test"))
 
     assert controller.panel.ended == 1
+
+
+def test_the_voice_entry_point_connects_the_bot_to_the_channel(controller):
+    guild = controller.guild = VoiceGuild()
+    channel = guild.channel("lounge")
+
+    run(controller.register_voice_channel(channel))
+
+    assert guild.events == [("connect", "lounge")]
+    assert guild.voice_client.channel is channel
 
 
 def test_the_controller_imports_nothing_from_discord_ui():

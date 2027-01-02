@@ -5,6 +5,12 @@ the join that follows it.
 admission.enter()` then joins, only when a join is needed, and returns
 the guild's current controller. The checks run before any join, so a
 refused request never makes the bot join.
+
+It holds every step of that decision: the refusal error (`CheckError`),
+the session lookups, the permission rules, the joining-command marker
+(`joining_command`) and the voice connect port (`connect_to`). It
+imports nothing from the project at runtime, so any module can import
+it without a cycle.
 """
 
 from __future__ import annotations
@@ -16,22 +22,121 @@ from traceback import print_exc
 from typing import TYPE_CHECKING, Optional
 
 import discord
+from discord.ext.commands import CommandError, NotOwner
 
 from config import config
-from musicbot import utils
-from musicbot.utils import (
-    CheckError,
-    check_voice_permissions,
-    connect_to,
-    dj_check,
-    get_audiocontroller,
-    get_settings,
-)
 
 if TYPE_CHECKING:
     from musicbot.audiocontroller import AudioController
     from musicbot.bot import Context
     from musicbot.settings import GuildSettings
+
+
+VC_CONNECT_TIMEOUT = 10
+
+
+class CheckError(CommandError):
+    pass
+
+
+def get_audiocontroller(ctx: Context) -> "AudioController":
+    """This guild's AudioController, or a CheckError explaining that
+    the bot is still starting.
+
+    on_ready registers a controller for every admitted guild, but it
+    loads the settings and the whitelist first, and only prefix
+    commands wait for it (process_commands awaits absolutely_ready).
+    Application commands and component interactions are dispatched
+    straight to the command, so they can land in that gap. Indexing
+    the controllers directly turned that into a bare KeyError
+    traceback with nothing sent back to the user."""
+    controller = ctx.bot.sessions.controller(ctx.guild)
+    if controller is None:
+        raise CheckError(config.BOT_NOT_READY)
+    return controller
+
+
+def get_settings(ctx: Context) -> "GuildSettings":
+    """This guild's GuildSettings, or a CheckError explaining that the
+    bot is still starting.
+
+    The twin of get_audiocontroller(), and needed for the same reason:
+    until on_ready has loaded a guild's settings, every path that
+    could find its controller missing finds its settings missing
+    too. Guarding only the controller just moved the
+    KeyError one line down - admission.check reads settings immediately
+    after resolving the controller."""
+    sett = ctx.bot.sessions.settings(ctx.guild)
+    if sett is None:
+        raise CheckError(config.BOT_NOT_READY)
+    return sett
+
+
+async def _admin_or_owner(ctx: Context) -> bool:
+    if ctx.channel.permissions_for(ctx.author).administrator:
+        return True
+    return bool(await ctx.bot.is_owner(ctx.author))
+
+
+def _holds_role(ctx: Context, role_id) -> bool:
+    """True when the author holds the role with this id. A missing id
+    (no role set) is held by nobody."""
+    if not role_id:
+        return False
+    return int(role_id) in [r.id for r in ctx.author.roles]
+
+
+async def dj_check(ctx: Context):
+    """Check if the user has DJ permissions"""
+    if await _admin_or_owner(ctx):
+        return True
+
+    sett = get_settings(ctx)
+    if sett.dj_role and not _holds_role(ctx, sett.dj_role):
+        raise CheckError(config.NOT_A_DJ)
+    return True
+
+
+async def settings_admin_check(ctx: Context):
+    """Check if the user may change a guild setting: a server
+    administrator or the application owner, DJs and EXTRA_OWNERS
+    excluded, whether or not a DJ role is set"""
+    if await _admin_or_owner(ctx):
+        return True
+    raise CheckError(config.USER_MISSING_PERMISSIONS)
+
+
+async def is_bot_owner(bot, user) -> bool:
+    """Whether `user` is a bot owner: listed in EXTRA_OWNERS, or the
+    application owner. EXTRA_OWNERS is checked first, so an extra owner
+    costs no application-info lookup."""
+    if user.id in config.EXTRA_OWNERS:
+        return True
+    return bool(await bot.is_owner(user))
+
+
+async def owner_check(ctx: Context):
+    """Check if the user is the owner of the bot"""
+    if await is_bot_owner(ctx.bot, ctx.author):
+        return True
+    raise NotOwner("You do not own this bot.")
+
+
+def joining_command(func):
+    """Marks a command as a joining command (GLOSSARY.md): one that may
+    bring the bot into the invoker's voice channel, or move it there,
+    once its own checks on its input have passed, or later, when a pick
+    from a message it sent acts in its name. A marked Music command
+    joins in its body, after its input checks, through
+    Music._join_voice; the hooks never join. A command that opens a view
+    whose picks may later join voice must carry the marker too: its
+    picks act in its name, which makes it a joining command, though no
+    pick reads the marker. Every pick (a d!search pick, a library search
+    pick, a library browse pick) is admitted as RequestKind.PICK in the
+    click's own context. Opt-in: a command without it never joins. Place
+    it below the command decorator, like a check."""
+    func._joining_command = True
+    return func
 
 
 class RequestKind(enum.Enum):
@@ -104,9 +209,9 @@ async def _voice_check(ctx: Context, sett: GuildSettings):
     # Admins and the application owner always pass; a DJ passes only
     # when the guild has set a DJ role and the member holds it. With no
     # DJ role set, nobody else bypasses (EXTRA_OWNERS included).
-    if await utils.admin_or_owner(ctx):
+    if await _admin_or_owner(ctx):
         return True
-    if utils.holds_role(ctx, sett.dj_role):
+    if _holds_role(ctx, sett.dj_role):
         return True
 
     raise CheckError(config.USER_NOT_IN_VC_MESSAGE)
@@ -161,6 +266,27 @@ def _join_target(ctx: Context, join: Join) -> Optional[discord.VoiceChannel]:
     if not author_voice:
         raise CheckError(config.USER_NOT_IN_VC_MESSAGE)
     return author_voice.channel
+
+
+def _check_voice_permissions(
+    guild: discord.Guild, channel: discord.VoiceChannel
+):
+    perms = channel.permissions_for(guild.me)
+    if not perms.connect or not perms.speak:
+        raise CheckError(config.VOICE_PERMISSIONS_MISSING)
+
+
+async def connect_to(guild: discord.Guild, channel: discord.VoiceChannel):
+    """Connects the bot to `channel`, or moves it there when it is
+    already in voice."""
+    _check_voice_permissions(guild, channel)
+    bot_vc = guild.voice_client
+    if bot_vc:
+        await bot_vc.move_to(channel)
+        # to avoid ClientException: Not connected to voice
+        await asyncio.sleep(1)
+    else:
+        await channel.connect(reconnect=True, timeout=VC_CONNECT_TIMEOUT)
 
 
 async def _connect(ctx: Context, target: discord.VoiceChannel):
@@ -241,7 +367,7 @@ async def check(
         join = _join_kind(ctx)
         target = _join_target(ctx, join)
         if target is not None:
-            check_voice_permissions(ctx.guild, target)
+            _check_voice_permissions(ctx.guild, target)
     if ctx.guild.voice_client and sett.user_must_be_in_vc:
         await _voice_check(ctx, sett)
     if kind is RequestKind.DJ_PLAYER_BUTTON:

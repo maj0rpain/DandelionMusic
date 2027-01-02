@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from musicbot import linkutils, urltext, utils
+from musicbot import linkutils, song, urltext
 from helpers import (
     REPO_ROOT,
     attribute_names,
@@ -48,9 +48,9 @@ def test_bare_url_of_a_non_url_is_unchanged():
     assert urltext.bare_url("not a url") == "not a url"
 
 
-def test_utils_takes_bare_url_from_urltext():
-    assert utils.bare_url.__module__ == "musicbot.urltext"
-    assert "musicbot.urltext.bare_url" in imported_names(utils)
+def test_song_takes_bare_url_from_urltext():
+    assert song.bare_url.__module__ == "musicbot.urltext"
+    assert "musicbot.urltext.bare_url" in imported_names(song)
 
 
 def test_urltext_imports_only_the_standard_library_and_file_scheme():

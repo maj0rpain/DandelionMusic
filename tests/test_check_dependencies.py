@@ -8,7 +8,7 @@ import urllib.request
 import pytest
 from discord import opus
 
-from musicbot import utils
+from musicbot import dependencies
 
 OLD_SL_VERSION = (
     "ffmpeg version N-115000-g1234567-SL_1700000000 Copyright (c) the FFmpeg"
@@ -65,13 +65,13 @@ def probe(monkeypatch, tmp_path):
 
     fake = FakeFfmpegProbe()
 
-    monkeypatch.setattr(utils, "check_output", fake.check_output)
+    monkeypatch.setattr(dependencies, "check_output", fake.check_output)
     return fake
 
 
 def _assert_not_found(tmp_path):
     with pytest.raises(RuntimeError) as exc:
-        utils.check_dependencies()
+        dependencies.check_dependencies()
     message = str(exc.value)
     assert message.startswith("ffmpeg was not found")
     assert "install" in message.lower()
@@ -99,7 +99,7 @@ def test_old_solaluset_ffmpeg_on_windows_starts_normally(
 ):
     monkeypatch.setattr(sys, "platform", "win32")
     probe.result = version
-    utils.check_dependencies()
+    dependencies.check_dependencies()
 
 
 @pytest.mark.parametrize(
@@ -107,7 +107,7 @@ def test_old_solaluset_ffmpeg_on_windows_starts_normally(
 )
 def test_probe_creationflags(monkeypatch, probe, platform, flags):
     monkeypatch.setattr(sys, "platform", platform)
-    utils.check_dependencies()
+    dependencies.check_dependencies()
     assert probe.calls[0]["creationflags"] == flags
 
 
@@ -117,4 +117,4 @@ def test_missing_opus_raises(monkeypatch, probe):
 
     monkeypatch.setattr(opus.Encoder, "get_opus_version", not_loaded)
     with pytest.raises(RuntimeError, match="^opus was not found"):
-        utils.check_dependencies()
+        dependencies.check_dependencies()

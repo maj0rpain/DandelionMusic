@@ -137,9 +137,9 @@ def test_send_outcome_with_missing_settings_is_treated_as_announcements_off():
     assert len(sent) == 1
 
 
-def test_outcome_module_imports_neither_utils_nor_the_controller():
+def test_outcome_module_imports_neither_admission_nor_the_controller():
     names = imported_names(outcome_module)
-    assert "musicbot.utils" not in names
+    assert "musicbot.admission" not in names
     assert "musicbot.audiocontroller" not in names
 
 
