@@ -281,8 +281,9 @@ class MusicBot(commands.Bot):
         ):
             await ctx.send(inner)
             return
-        await ctx.send(error)
+        # printed first: the reply may fail, and the traceback with it
         print_exception(error)
+        await ctx.send(error)
 
     async def on_voice_state_update(self, member, before, after):
         guild = member.guild
