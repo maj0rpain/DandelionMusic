@@ -5,7 +5,7 @@ import pickle
 
 import pytest
 
-from musicbot import loader
+from musicbot import loader, worker_context
 from musicbot.message_link import CheckedTrack
 from helpers import attribute_names, imported_names, run
 from message_link_fakes import CHANNEL_ID, FOREIGN_LINK, LINK, gated_track
@@ -56,16 +56,18 @@ def test_a_checked_track_equals_itself_after_a_pickle_round_trip():
         (None, "https://example.invalid/a.mp3", True),
     ],
 )
-def test_admits_only_the_held_message_link(monkeypatch, held, url, admitted):
-    monkeypatch.setattr(loader, "_admitted_link", held)
-    assert loader.admits_link(url) is admitted
+def test_admits_only_the_held_message_link(held, url, admitted):
+    with worker_context.admitting(held):
+        assert loader.admits_link(url) is admitted
 
 
 def test_the_extractor_decides_through_the_loaders_predicate():
     from musicbot.yt_dlp_plugins.extractor import discord
 
-    assert not [n for n in attribute_names(discord) if "_admitted_link" in n]
-    assert "musicbot.loader.admits_link" in imported_names(discord)
+    names = imported_names(discord)
+    assert "musicbot.loader.admits_link" in names
+    assert "musicbot.worker_context.admitted_link" not in names
+    assert "worker_context.admitted_link" not in attribute_names(discord)
 
 
 def test_the_loader_has_no_pattern_match_of_its_own_for_message_links():
