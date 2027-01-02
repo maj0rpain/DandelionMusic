@@ -2,21 +2,29 @@
 link: `_load_song` and `preload` run in process over the real
 `DiscordAttachmentsIE` and a fake `HTTPClient`, so a fetch is observable."""
 
+import asyncio
+import types
 from datetime import timedelta
 
 import pytest
 from yt_dlp.extractor.common import InfoExtractor
 
 from config import config
-from musicbot import loader
+from musicbot import loader, playlists
+from musicbot.commands.music import Music
 from musicbot.loader import Preload, SongError
 from musicbot.song import Song
 from musicbot.yt_dlp_plugins.extractor import discord as extractor
+from discord_fakes import RecordingCtx, command_of, shared_cog
 from helpers import run
 from message_link_fakes import (
+    discord_attachments,
     gated_track,
     LINK,
     FakeHTTPClient,
+    LinkChannel,
+    LinkGuild,
+    LinkMember,
     install_fake_discord_client,
 )
 
@@ -103,6 +111,23 @@ def test_a_checked_tracks_own_link_is_fetched(client, typed):
     assert len(client.made) == 1
 
 
+def test_a_message_with_one_playable_attachment_loads_as_a_single_track(
+    client,
+):
+    FakeHTTPClient.attachments = discord_attachments("cover.png", "song.mp3")
+    result = loader._load_song(gated_track(LINK))
+    assert result.single
+    assert [s.title for s in result.songs] == ["song.mp3"]
+
+
+def test_a_message_with_no_playable_attachment_is_unsupported(client):
+    FakeHTTPClient.attachments = discord_attachments("cover.png", "notes.txt")
+    with pytest.raises(SongError) as info:
+        loader._load_song(gated_track(LINK))
+    assert _code(info) == config.SONGINFO_UNSUPPORTED
+    assert len(client.made) == 1
+
+
 @pytest.mark.parametrize("kind", ["url", "url_transparent"])
 def test_a_hop_to_a_message_link_fails_without_a_fetch(client, kind):
     _Hop.kind = kind
@@ -174,3 +199,28 @@ def test_preload_of_an_expired_message_link_page_fails_without_a_fetch(
     url = f"https://cdn/a.mp3?expire={int(expired.timestamp())}"
     assert run(loader.preload(_song(url))) is Preload.FAILED
     assert client.made == []
+
+
+def test_playlist_add_song_saves_nothing_for_a_message_with_nothing_playable(
+    client, monkeypatch
+):
+    async def run_sync(lane, f, *args):
+        # the extractor drives the worker's own loop, which cannot run
+        # inside the test's running one
+        return await asyncio.to_thread(f, *args)
+
+    saves = []
+
+    async def add_songs(*args):
+        saves.append(args)
+
+    monkeypatch.setattr(loader, "_run_sync", run_sync)
+    monkeypatch.setattr(playlists, "add_songs", add_songs)
+    FakeHTTPClient.attachments = discord_attachments("cover.png")
+    ctx = RecordingCtx(types.SimpleNamespace(DbSession=object()))
+    ctx.guild = LinkGuild([LinkChannel()])
+    ctx.author = LinkMember()
+    command = command_of(Music, "playlist add_song")
+    run(command.callback(shared_cog(Music), ctx, "mine", LINK))
+    assert [str(m) for m in ctx.sent] == [config.SONGINFO_UNSUPPORTED]
+    assert saves == []

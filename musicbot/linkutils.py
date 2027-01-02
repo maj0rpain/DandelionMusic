@@ -467,6 +467,12 @@ def get_ie(url: str) -> Optional[ExtractorT]:
     return None
 
 
+def has_supported_extension(name: str) -> bool:
+    """The one supported-extension rule: whether a file name or a URL's
+    path ends in one of SUPPORTED_EXTENSIONS, in any letter case."""
+    return name.lower().endswith(config.SUPPORTED_EXTENSIONS)
+
+
 def _is_word_colon_word(url: str) -> bool:
     """True for plain word:word text that is not a URL: it is not a single
     URL (scheme:// or a spotify: URI) and its first colon is not followed
@@ -500,7 +506,7 @@ def identify_url(url: str) -> Union[SiteTypes, ExtractorT]:
 
     if _is_fetchable(
         parsed.scheme, parsed.hostname
-    ) and parsed.path.lower().endswith(config.SUPPORTED_EXTENSIONS):
+    ) and has_supported_extension(parsed.path):
         return SiteTypes.CUSTOM
 
     # If no match

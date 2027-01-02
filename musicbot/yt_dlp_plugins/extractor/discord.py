@@ -73,5 +73,6 @@ class DiscordAttachmentsIE(InfoExtractor):
                 "uploader": uploader,
             }
             for a in resp["attachments"]
+            if linkutils.has_supported_extension(a["filename"])
         ]
         return {"_type": "playlist", "entries": entries}

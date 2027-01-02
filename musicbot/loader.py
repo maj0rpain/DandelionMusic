@@ -432,6 +432,9 @@ def _load_song_body(track: str) -> LoadResult:
     else:  # host is info extractor
         data = extract_info(track, host)
         host = SiteTypes.YT_DLP
+        # the message was fetched, but has no playable attachment
+        if data and is_message_link(track) and data.get("entries") == []:
+            raise SongError(config.SONGINFO_UNSUPPORTED)
 
     if not data:
         raise SongError(config.SONGINFO_ERROR)
