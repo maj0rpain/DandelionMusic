@@ -54,7 +54,8 @@ class CheckedTrack:
     plus `admitted_link`, the (normalized) message link the gate
     admitted when the track is one, else `None`. The constructor takes
     only the track; only `check_message_link` (through `_admitted`)
-    gives one an admitted link."""
+    gives one an admitted link, which `restored_track` brings back from
+    a queue backup."""
 
     track: str
     admitted_link: Optional[str] = field(default=None, init=False)
@@ -65,6 +66,13 @@ def _admitted(track: str, link: str) -> CheckedTrack:
     checked = CheckedTrack(track)
     object.__setattr__(checked, "admitted_link", link)
     return checked
+
+
+def restored_track(track: str, link: str) -> CheckedTrack:
+    """The `CheckedTrack` the gate once made, rebuilt from the track and
+    the admitted link the queue backup saved of it. Only for that: it
+    checks nothing."""
+    return _admitted(track, link)
 
 
 def _match(track: str):
