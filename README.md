@@ -215,7 +215,7 @@ Requires `ENABLE_LOCAL_LIBRARY=True` and `MUSIC_LIBRARY_PATH` set to a folder la
 
 Artists, albums and songs are marked with 👤, 💿 and 🎵 respectively, both in the search results and throughout the browser.
 
-`d!library browse`'s artist and album screens show cover art alongside statistics about the selection. Track/album counts, total runtime, years, formats and stream quality come from your own files and are always shown; listener counts and tags are added when Last.fm/Spotify are configured (both optional - the browser works without either); album screens also show Spotify popularity. Cover art comes from artwork embedded in the audio files themselves, falling back to Spotify and Last.fm.
+`d!library browse`'s artist and album screens show cover art alongside statistics about the selection. Track/album counts, total runtime, years, formats and stream quality come from your own files and are always shown; listener counts and tags are added when Last.fm/Spotify are configured (both optional - the browser works without either); album screens also show Spotify popularity. Album cover art comes from artwork embedded in the audio files, falling back to Spotify and Last.fm; an artist's image comes from Spotify or Last.fm only.
 
 ```
 d!library search (query) / d!lib search (query)
