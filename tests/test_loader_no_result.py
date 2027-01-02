@@ -74,6 +74,42 @@ def test_unknown_host_is_unsupported(monkeypatch):
     )
 
 
+def _recorded_extractions(monkeypatch):
+    """Fakes extract_info to find one song; the list of what it was asked
+    to extract."""
+    extracted = []
+
+    def extract_info(url, ie=None):
+        extracted.append(url)
+        hit = {"url": "https://yt/x", "title": "T"}
+        return {"entries": [hit]} if url.startswith("ytsearch") else hit
+
+    monkeypatch.setattr(loader, "extract_info", extract_info)
+    return extracted
+
+
+@pytest.mark.parametrize(
+    "track",
+    [
+        "view-source:http://127.0.0.1:4416/anything",
+        "rtmp://example.invalid/live/x",
+    ],
+)
+def test_a_url_in_another_scheme_is_unsupported_and_never_extracted(
+    monkeypatch, track
+):
+    extracted = _recorded_extractions(monkeypatch)
+    assert _raised(loader._load_song, track) == config.SONGINFO_UNSUPPORTED
+    assert extracted == []
+
+
+def test_an_extractors_key_with_a_host_is_searched_as_text(monkeypatch):
+    extracted = _recorded_extractions(monkeypatch)
+    track = "peertube:127.0.0.1:d8943b2d-8280-497b-85ec-bc282ec2afdc"
+    assert loader._load_song(track).songs[0].title == "T"
+    assert extracted == [f"ytsearch1:{track}", "https://yt/x"]
+
+
 def test_playlist_with_no_entries_is_songinfo_error(monkeypatch):
     monkeypatch.setattr(loader, "identify_url", lambda t: SiteTypes.YT_DLP)
     assert _no_result_load(monkeypatch, "https://x.invalid/pl") == (
