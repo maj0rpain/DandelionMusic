@@ -10,7 +10,7 @@ import pytest
 from bs4 import BeautifulSoup
 from yt_dlp.extractor.common import InfoExtractor
 
-from musicbot import linkutils, loader
+from musicbot import linkutils, loader, worker_context
 from musicbot.yt_dlp_plugins.extractor.discord import DiscordAttachmentsIE
 from musicbot.yt_dlp_plugins.extractor.suno import SunoAIIE
 from message_link_fakes import (
@@ -184,8 +184,8 @@ def test_an_admitted_message_link_is_extracted(monkeypatch, worker_loop):
     plugin = sys.modules["yt_dlp_plugins.extractor.discord"]
     monkeypatch.setattr(plugin, "HTTPClient", FakeHTTPClient)
     monkeypatch.setattr(plugin, "_client", None)
-    monkeypatch.setattr(loader, "_admitted_link", LINK)
-    found = loader._new_downloader().extract_info(
-        LINK, False, DiscordAttachmentsIE.ie_key()
-    )
+    with worker_context.admitting(LINK):
+        found = loader._new_downloader().extract_info(
+            LINK, False, DiscordAttachmentsIE.ie_key()
+        )
     assert [e["title"] for e in found["entries"]] == ["a.mp3", "b.mp3"]
