@@ -12,6 +12,7 @@ import pytest
 from config import config
 from musicbot import library, loader
 from musicbot.urltext import SiteTypes
+from library_fakes import library_index
 
 MISSING = "library file is missing (test)"
 
@@ -24,8 +25,13 @@ def lib(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "MUSIC_LIBRARY_PATH", str(root))
     monkeypatch.setattr(config, "ENABLE_LOCAL_LIBRARY", True)
     monkeypatch.setattr(config, "LIBRARY_FILE_MISSING", MISSING)
-    monkeypatch.setattr(library, "_root", None)
-    return root.resolve()
+    # a worker process builds no index, so its current one is empty
+    empty = library_index({})
+    monkeypatch.setattr(library, "current", lambda: empty)
+    yield root.resolve()
+    # a test that built an index leaves none behind
+    monkeypatch.setattr(config, "MUSIC_LIBRARY_PATH", "")
+    library.build_index()
 
 
 @pytest.fixture
@@ -154,6 +160,16 @@ def test_no_library_path_is_refused(lib, monkeypatch):
     _refused(_uri(lib, "A/B/t.mp3"))
 
 
+def test_with_no_index_built_the_check_follows_the_configured_path(
+    lib, outside, monkeypatch
+):
+    _file(lib / "A" / "B" / "t.mp3")
+    monkeypatch.setattr(config, "MUSIC_LIBRARY_PATH", str(outside))
+    _refused(_uri(lib, "A/B/t.mp3"))
+    new_root = outside.resolve()
+    _loads(_uri(new_root, "A/B/t.mp3"), new_root / "A" / "B" / "t.mp3")
+
+
 def test_a_missing_file_is_refused(lib):
     _refused(_uri(lib, "A/B/gone.mp3"))
 
@@ -166,7 +182,7 @@ def test_a_symlinked_library_root_loads_generated_uris_only(
     _link(alias, lib)
     monkeypatch.setattr(config, "MUSIC_LIBRARY_PATH", str(alias))
     _loads(
-        library.song_uri("A", "B", "t.mp3"),
+        library.current().path("A", "B", "t.mp3").as_uri(),
         lib / "A" / "B" / "t.mp3",
         create=False,
     )
@@ -201,9 +217,9 @@ def test_the_index_and_the_loader_agree_on_a_symlinked_artist(lib, outside):
     _file(outside / "B" / "t.mp3")
     _link(lib / "A", outside)
     index = library.build_index()
-    assert "A" in index
+    assert index.artists() == ("A",)
     _loads(
-        library.song_uri("A", "B", "t.mp3"),
+        index.path("A", "B", "t.mp3").as_uri(),
         lib / "A" / "B" / "t.mp3",
         create=False,
     )
@@ -224,4 +240,9 @@ def test_a_file_uri_is_unknown_with_the_library_disabled(lib, monkeypatch):
 
 
 def test_a_generated_uri_starts_with_the_file_scheme(lib):
-    assert library.song_uri("A", "B", "t.mp3").startswith(library.FILE_SCHEME)
+    assert (
+        library.current()
+        .path("A", "B", "t.mp3")
+        .as_uri()
+        .startswith(library.FILE_SCHEME)
+    )
