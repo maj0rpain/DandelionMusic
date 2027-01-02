@@ -47,7 +47,7 @@ def _low_limit_client(api: Optional[Spotify]) -> Optional[Spotify]:
 class ArtInfo(NamedTuple):
     url: Optional[str]  # a real URL - use with embed.set_thumbnail(url=...)
     data: Optional[bytes]  # raw embedded bytes - needs discord.File
-    extension: Optional[str]  # "jpeg"/"png"/etc, set only when data is set
+    extension: Optional[str]  # "jpg"/"png"/etc, set only when data is set
 
 
 class _AlbumKey(NamedTuple):
