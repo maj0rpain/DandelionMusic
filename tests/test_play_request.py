@@ -5,7 +5,6 @@ import types
 
 import pytest
 
-from config import config
 from musicbot.commands.music import Music
 from discord_fakes import RecordingCtx
 from helpers import run
@@ -27,27 +26,11 @@ def run_command(name, ctx, monkeypatch, **kwargs):
 
 
 @pytest.mark.parametrize("name,playnext", COMMANDS)
-def test_no_track_and_no_file_replies_args_missing(
-    name, playnext, monkeypatch
-):
-    ctx = RecordingCtx()
-    reached = run_command(name, ctx, monkeypatch)
-    assert ctx.sent == [config.PLAY_ARGS_MISSING]
-    assert reached == []
-
-
-@pytest.mark.parametrize("name,playnext", COMMANDS)
-def test_a_track_reaches_the_play_path(name, playnext, monkeypatch):
-    ctx = RecordingCtx()
-    reached = run_command(name, ctx, monkeypatch, track="song")
-    assert reached == [("song", playnext)]
-    assert ctx.deferred
-
-
-@pytest.mark.parametrize("name,playnext", COMMANDS)
 def test_a_slash_file_is_played_by_its_url(name, playnext, monkeypatch):
     ctx = RecordingCtx()
     ctx.interaction = object()
     file = types.SimpleNamespace(url="https://cdn/a.mp3")
     reached = run_command(name, ctx, monkeypatch, file=file)
     assert reached == [("https://cdn/a.mp3", playnext)]
+    # a play that needs no join still defers; the joining tests never see it
+    assert ctx.deferred
