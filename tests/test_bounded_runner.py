@@ -86,7 +86,7 @@ def _dotted(func, names):
 def scan(source, name):
     """Return the sorted ``Violation`` values of ``source``."""
     tree = ast.parse(source)
-    marked = _marked_lines(source)
+    marked = None  # tokenised only once a candidate call is found
     names = _asyncio_names(tree)
     found = []
     for node in tree.body:
@@ -105,7 +105,11 @@ def scan(source, name):
             and func.attr == "run_until_complete"
         ):
             what = "run_until_complete()"
-        if what is None or node.lineno in marked:
+        if what is None:
+            continue
+        if marked is None:
+            marked = _marked_lines(source)
+        if node.lineno in marked:
             continue
         found.append(Violation(name, node.lineno, f"{what} {SUFFIX}"))
     return sorted(found)

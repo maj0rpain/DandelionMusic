@@ -6,16 +6,19 @@ dicts, and the Enricher's Spotify client is a fake enrichment client,
 except in the Spotify client-limit tests, which build real spotipy
 `Spotify` clients (no request is sent) or read the playback client.
 The library is real: MP3s written under `tmp_path` and indexed by
-`library.build_index()`. By default they are untagged, so the tag read
-falls back to the folder names and there is no embedded cover. Local
-reads are counted and held by wrapping the public `read_tags`
-and `read_artwork` names `library_metadata` imports.
+`library.build_index()`, except in the two art-store tests (entry cap
+and byte budget), which pass a hand-built index over files written
+directly. By default they are untagged, so the tag read falls back to
+the folder names and there is no embedded cover. Local reads are counted
+and held by wrapping the public `read_tags` and `read_artwork` names
+`library_metadata` imports.
 """
 
 import asyncio
 import inspect
 import threading
 import time
+from pathlib import Path
 
 import pytest
 from mutagen.id3 import APIC, ID3, TALB, TPE1, TPE2, PictureType
@@ -25,6 +28,7 @@ from config import config
 from musicbot import audiotags, library, library_metadata, linkutils
 from musicbot.library_metadata import ArtInfo, Enrichment, ExternalStats
 from helpers import FakeClock, run
+from library_fakes import library_song
 
 PLACEHOLDER = (
     "https://lastfm.freetls.fastly.net/i/u/300x300/"
@@ -139,9 +143,9 @@ def make_library(tmp_path, monkeypatch):
 
 
 class Rig:
-    """A test-built Enricher over a built library, driven through
-    get_enrichment only. It is built on first use, so the fixtures
-    below can install its fakes first."""
+    """A test-built Enricher over a library index, built or written by
+    hand, driven through get_enrichment only. The Enricher is built on
+    first use, so the fixtures below can install its fakes first."""
 
     def __init__(self, index):
         self.index = index
@@ -921,14 +925,23 @@ def test_a_file_without_a_cover_is_not_retried_after_the_cooldown(
 
 
 def build_many_albums(make_library, count):
-    return make_library(
-        {"Artist": {f"Album {i:03}": ["01.mp3"] for i in range(count)}}
-    )
-
-
-def visit_all(rig, count):
+    """A hand-built index of `count` one-song albums by "Artist", over
+    files of bare MP3 frames."""
+    Path(config.MUSIC_LIBRARY_PATH).mkdir()
+    make_library({})  # indexes the empty root, so song_path resolves to it
+    albums = {}
     for i in range(count):
-        rig.get("Artist", f"Album {i:03}")
+        album_name = f"Album {i:03}"
+        path = library.song_path("Artist", album_name, "01.mp3")
+        path.parent.mkdir(parents=True)
+        path.write_bytes(MP3_FRAMES)
+        albums[album_name] = [library_song("01", filename="01.mp3", fmt="MP3")]
+    return {"Artist": albums}
+
+
+async def visit_all(rig, count):
+    for i in range(count):
+        await rig.enricher.get_enrichment(rig.index, "Artist", f"Album {i:03}")
 
 
 def test_no_cover_albums_are_remembered_up_to_512_and_the_513th_evicts(
@@ -938,12 +951,15 @@ def test_no_cover_albums_are_remembered_up_to_512_and_the_513th_evicts(
     reads = CountingReads(monkeypatch)
     first = library.song_path("Artist", "Album 000", "01.mp3")
 
-    visit_all(rig, 512)
-    visit_all(rig, 512)
-    assert len(reads.artwork_reads) == 512  # all remembered
+    async def scenario():
+        await visit_all(rig, 512)
+        await visit_all(rig, 512)
+        assert len(reads.artwork_reads) == 512  # all remembered
 
-    rig.get("Artist", "Album 512")
-    rig.get("Artist", "Album 000")
+        await rig.enricher.get_enrichment(rig.index, "Artist", "Album 512")
+        await rig.enricher.get_enrichment(rig.index, "Artist", "Album 000")
+
+    run(scenario())
 
     assert reads.artwork_reads.count(first) == 2  # the 513th evicted it
 
@@ -961,8 +977,11 @@ def test_covers_are_held_within_32_mb(
     )
     first = library.song_path("Artist", "Album 000", "01.mp3")
 
-    visit_all(rig, 5)
-    rig.get("Artist", "Album 000")
+    async def scenario():
+        await visit_all(rig, 5)
+        await rig.enricher.get_enrichment(rig.index, "Artist", "Album 000")
+
+    run(scenario())
 
     assert (reads.artwork_reads.count(first) == 2) is reread
 

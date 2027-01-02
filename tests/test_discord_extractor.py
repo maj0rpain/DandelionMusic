@@ -22,8 +22,8 @@ from message_link_fakes import (
 )
 
 URL = "https://discord.com/channels/1/2/3"
-LIMIT = 0.05
-MAX_ELAPSED = LIMIT * 10
+LIMIT = 0.01
+MAX_ELAPSED = 0.5
 
 MESSAGE = {"author": {"username": "alice"}, "attachments": []}
 
