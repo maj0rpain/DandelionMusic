@@ -39,9 +39,9 @@ class TestNames:
 
     def test_albums_come_back_in_casefold_order(self):
         index = library_index(
-            {"X": {"b": [library_song("1")], "A": [library_song("2")]}}
+            {"X": {"B": [library_song("1")], "a": [library_song("2")]}}
         )
-        assert index.albums("X") == ("A", "b")
+        assert index.albums("X") == ("a", "B")
 
     def test_songs_keep_the_order_given(self):
         songs = INDEX.songs("Radiohead", "Kid A")
@@ -166,9 +166,9 @@ class TestSample:
 
     def test_the_first_album_is_found_case_insensitively(self):
         index = library_index(
-            {"X": {"b": [library_song("b1")], "A": [library_song("a1")]}}
+            {"X": {"B": [library_song("b1")], "a": [library_song("a1")]}}
         )
-        assert index.sample("X", None) == ("X", "A", "a1.flac")
+        assert index.sample("X", None) == ("X", "a", "a1.flac")
 
     def test_the_album_level_samples_its_first_track(self):
         assert INDEX.sample("Radiohead", "OK Computer") == (
