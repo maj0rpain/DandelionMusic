@@ -265,9 +265,9 @@ class AudioController(object):
             # backup written before this change keeps the typed URL as its
             # stream URL, and plays it unchecked only while loader.preload
             # still counts it current: its expire= is beyond
-            # EXPIRY_MARGIN or, with no expire=, its extraction stamp is
-            # younger than UNKNOWN_EXPIRY_MAX_AGE. After that, preload
-            # re-loads it through the checked redirect follower.
+            # EXPIRY_MARGIN or, with no usable expire=, its extraction
+            # stamp is younger than UNKNOWN_EXPIRY_MAX_AGE. After that,
+            # preload re-loads it through the checked redirect follower.
             protocols = ",".join(
                 (*ALLOWED_REMOTE_SCHEMES, "tcp", "tls", "crypto")
             )
