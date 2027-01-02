@@ -49,6 +49,7 @@ from controller_seam import (
     controller_seam,
 )
 from db_seam import in_memory_db
+from discord_fakes import shared_cog
 from helpers import (
     assert_logged_with_traceback,
     attribute_names,
@@ -1761,7 +1762,7 @@ def test_a_song_loaded_from_a_saved_playlist_keeps_its_title_refresh(
         ctx, _ = command_ctx(
             controller, db_session=factory, announce_songs=True
         )
-        await Music._playlist_load.callback(Music(None), ctx, "mix")
+        await Music._playlist_load.callback(shared_cog(Music), ctx, "mix")
         await _settle(controller)
         song = controller.playlist.playque[-1]
         titles = []
@@ -2519,7 +2520,7 @@ def test_remove_names_a_title_less_song_by_its_webpage_url(controller):
     ctx, sent = command_ctx(controller)
 
     async def scenario():
-        await Music._remove.callback(Music(None), ctx, 2)
+        await Music._remove.callback(shared_cog(Music), ctx, 2)
 
     _run(controller, scenario)
 

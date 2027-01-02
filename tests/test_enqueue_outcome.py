@@ -20,6 +20,7 @@ from controller_helpers import (
     _titles,
     command_ctx,
 )
+from discord_fakes import shared_cog
 
 
 def test_a_first_track_whose_preload_fails_is_start_failed(
@@ -33,7 +34,10 @@ def test_a_first_track_whose_preload_fails_is_start_failed(
     )
     ctx, sent = command_ctx(controller)
 
-    _run(controller, lambda: Music(None)._play_song(ctx, CheckedTrack("a")))
+    _run(
+        controller,
+        lambda: shared_cog(Music)._play_song(ctx, CheckedTrack("a")),
+    )
 
     assert sent == []
     assert len(controller.panel.skipped) == 1
@@ -97,7 +101,8 @@ def _remove(controller, position):
     controller.remove = remove
     ctx, _ = command_ctx(controller)
     _run_while_playing(
-        controller, lambda: Music._remove.callback(Music(None), ctx, position)
+        controller,
+        lambda: Music._remove.callback(shared_cog(Music), ctx, position),
     )
     return removed[0]
 

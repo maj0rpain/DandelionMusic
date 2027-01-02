@@ -26,6 +26,7 @@ from discord_fakes import (
     FakeInteraction,
     command_of,
     invoke_music_hooks,
+    shared_cog,
     situation,
 )
 from helpers import run
@@ -129,7 +130,7 @@ def body_ctx(name, controller=None, **spec):
     """(guild, ctx, cog, sent): a context for Music command `name`, whose
     guild controller is `controller`."""
     guild, ctx = situation(K.COMMAND, **spec)
-    cog = Music(None)
+    cog = shared_cog(Music)
     ctx.command = command_of(cog, name)
     controller = controller or RecordingController()
     controller.events = guild.events

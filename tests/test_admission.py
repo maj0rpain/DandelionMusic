@@ -22,6 +22,7 @@ from discord_fakes import (
     command_of,
     fake_controller,
     invoke_music_hooks,
+    shared_cog,
     situation,
 )
 from helpers import run
@@ -474,7 +475,7 @@ def music_ctx(name, **spec):
     from musicbot.commands.music import Music
 
     guild, ctx = situation(K.COMMAND, **spec)
-    cog = Music(None)
+    cog = shared_cog(Music)
     ctx.command = command_of(cog, name)
 
     async def defer(**kwargs):
