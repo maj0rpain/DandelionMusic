@@ -14,6 +14,7 @@ from pathlib import Path
 import jsonc
 import pytest
 
+from config import config
 from config.config import ENV_ALIASES, Config, parse_env_file
 from config.utils import (
     CONFIG_DIRS,
@@ -23,6 +24,7 @@ from config.utils import (
     get_env_var,
 )
 
+from discord_fakes import real_music_bot
 from helpers import COOKIES_HEADING, REPO_ROOT, dockerfile_commands
 
 SECRETS_ENV = (
@@ -653,15 +655,18 @@ class TestEnsureSqliteParent:
         ensure_sqlite_parent(f"sqlite+aiosqlite:///{target}/x.db")
         assert target.is_dir()
 
-    def test_wiring_is_in_place(self):
-        """Nothing else asserts that bot.py actually calls this, so a
-        refactor could drop it and every other test would still pass."""
-        import inspect
-
-        from musicbot.bot import MusicBot
-
-        src = inspect.getsource(MusicBot.__init__)
-        assert "ensure_sqlite_parent(config.DATABASE)" in src
+    def test_building_the_bot_creates_the_database_directory(
+        self, tmp_path, monkeypatch
+    ):
+        """Nothing else asserts that the bot applies the directory rule,
+        so a refactor could drop it and every other test would still
+        pass."""
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setattr(
+            config, "DATABASE", "sqlite+aiosqlite:///data/settings.db"
+        )
+        real_music_bot()
+        assert (tmp_path / "data").is_dir()
 
 
 def test_heroku_db_is_used_as_the_database_url(config_factory):
@@ -760,8 +765,6 @@ def test_max_song_preload_is_clamped_to_0_through_25(
 
 def test_config_no_longer_writes_anything():
     """Config is read-only now. save() and the .env writer are gone."""
-    from config import config
-
     for gone in ("save", "_update_env_files", "_replace_env_var"):
         assert not hasattr(config, gone), f"{gone} is still there"
 

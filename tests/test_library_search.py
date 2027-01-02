@@ -12,7 +12,6 @@ import difflib
 import pytest
 
 from musicbot import library
-from musicbot.library import SearchResult
 from library_fakes import library_song
 
 INDEX = {
@@ -123,6 +122,10 @@ class TestSearch:
         assert hit.album == "OK Computer"
         assert hit.filename in INDEX[hit.artist][hit.album][1].filename
 
+        artist_hit = library.search(INDEX, "Radiohead")[0]
+        assert artist_hit.album is None
+        assert artist_hit.filename is None
+
     def test_screening_does_not_change_results(self):
         """The rising cutoff is an optimisation. Whatever it prunes
         must not have made the list, so a large limit (which keeps the
@@ -171,7 +174,3 @@ class TestStats:
 
     def test_quality_is_none_without_stream_info(self):
         assert library._quality([library_song("a")]) is None
-
-
-def test_search_result_shape():
-    assert SearchResult("artist", "A", None, None, "A", 1.0).album is None
