@@ -14,7 +14,7 @@ import pytest
 
 from config import config
 from musicbot.sessions import GuildSessions
-from controller_helpers import sleep_forever
+from controller_helpers import _settle, sleep_forever
 from discord_fakes import FakePanel
 from helpers import Hold, run
 
@@ -677,6 +677,407 @@ def test_a_guild_discarded_during_its_load_is_not_registered():
     assert sessions.settings(guild) is None
 
 
+# Overlapping operations on one guild: each waits for the one before it.
+
+
+class PanelFactory:
+    """Builds FakePanels, recording them in `built`."""
+
+    def __init__(self):
+        self.built = []
+
+    def __call__(self, guild):
+        panel = FakePanel()
+        self.built.append(panel)
+        return panel
+
+
+@pytest.fixture
+def panel_factory():
+    return PanelFactory()
+
+
+@pytest.fixture
+def loader():
+    return CountingLoader()
+
+
+@pytest.fixture
+def overlapped(panel_factory, factory, loader):
+    """A registry over the recording factories and the counting loader"""
+    return GuildSessions(panel_factory, factory, loader)
+
+
+async def _started(operation):
+    """The operation as a task, run until it finishes or has to wait"""
+    task = asyncio.ensure_future(operation)
+    await _settle()
+    return task
+
+
+def _assert_registered(sessions, guild, controller):
+    assert sessions.controller(guild) is controller
+    assert sessions.panel(guild) is controller.panel
+    assert not controller.disposed
+
+
+def test_overlapping_registrations_build_one_session(
+    overlapped, panel_factory, factory, loader
+):
+    guild = FakeGuild(1)
+
+    async def scenario():
+        loader.release = asyncio.Event()
+        first = await _started(overlapped.get_or_create(guild))
+        second = await _started(overlapped.get_or_create(guild))
+        loader.release.set()
+        return await asyncio.gather(first, second)
+
+    first, second = run(scenario())
+
+    assert first is second
+    assert factory.built == [first]
+    assert panel_factory.built == [first.panel]
+    _assert_registered(overlapped, guild, first)
+
+
+class HeldDisposal:
+    """Replaces a controller's dispose() with one that waits for
+    `release`, then raises `fail` if set, else disposes of it."""
+
+    def __init__(self, controller, fail=None):
+        self.controller = controller
+        self.fail = fail
+        self.calls = 0
+        self.release = asyncio.Event()
+        controller.dispose = self
+
+    async def __call__(self, reason="left guild"):
+        self.calls += 1
+        await self.release.wait()
+        if self.fail is not None:
+            raise self.fail
+        self.controller.disposed = True
+
+
+def test_overlapping_resets_run_in_turn(overlapped, factory):
+    guild = FakeGuild(1)
+
+    async def scenario():
+        disposal = HeldDisposal(await overlapped.get_or_create(guild))
+        first = await _started(overlapped.reset(guild))
+        second = await _started(overlapped.reset(guild))
+        disposal.release.set()
+        await asyncio.gather(first, second)
+
+    run(scenario())
+
+    *replaced, last = factory.built
+    _assert_registered(overlapped, guild, last)
+    assert [c.disposed for c in replaced] == [True, True]
+
+
+def test_a_registration_during_a_reset_returns_the_resets_controller(
+    overlapped, factory
+):
+    guild = FakeGuild(1)
+
+    async def scenario():
+        old = await overlapped.get_or_create(guild)
+        disposal = HeldDisposal(old)
+        reset = await _started(overlapped.reset(guild))
+        registration = await _started(overlapped.get_or_create(guild))
+        disposal.release.set()
+        return old, await reset, await registration
+
+    old, rebuilt, returned = run(scenario())
+
+    assert returned is rebuilt
+    assert factory.built == [old, rebuilt]
+    _assert_registered(overlapped, guild, rebuilt)
+
+
+def test_a_held_reset_does_not_delay_another_guilds_registration(overlapped):
+    guild, other = FakeGuild(1), FakeGuild(2)
+
+    async def scenario():
+        disposal = HeldDisposal(await overlapped.get_or_create(guild))
+        reset = await _started(overlapped.reset(guild))
+        controller = await overlapped.get_or_create(other)
+        assert not reset.done()
+        disposal.release.set()
+        await reset
+        return controller
+
+    controller = run(scenario())
+
+    _assert_registered(overlapped, other, controller)
+
+
+def _assert_nothing_left(sessions, guild, factory):
+    assert sessions.controller(guild) is None
+    assert sessions.panel(guild) is None
+    assert sessions.settings(guild) is None
+    assert all(controller.disposed for controller in factory.built)
+
+
+def test_a_discard_during_a_reset_leaves_nothing(overlapped, factory):
+    guild = FakeGuild(1)
+
+    async def scenario():
+        disposal = HeldDisposal(await overlapped.get_or_create(guild))
+        reset = await _started(overlapped.reset(guild))
+        discard = await _started(overlapped.discard(guild))
+        disposal.release.set()
+        await asyncio.gather(reset, discard)
+
+    run(scenario())
+
+    _assert_nothing_left(overlapped, guild, factory)
+
+
+def test_a_discard_during_a_first_registration_leaves_nothing(
+    overlapped, factory, loader
+):
+    guild = FakeGuild(1)
+
+    async def scenario():
+        loader.release = asyncio.Event()
+        registration = await _started(overlapped.get_or_create(guild))
+        discard = await _started(overlapped.discard(guild))
+        loader.release.set()
+        await asyncio.gather(registration, discard)
+
+    run(scenario())
+
+    _assert_nothing_left(overlapped, guild, factory)
+
+
+@pytest.mark.parametrize("operation", ["get_or_create", "reset"])
+def test_an_operation_during_a_discard_starts_afresh(
+    overlapped, factory, loader, operation
+):
+    guild = FakeGuild(1)
+
+    async def scenario():
+        old = await overlapped.get_or_create(guild)
+        old_settings = overlapped.settings(guild)
+        disposal = HeldDisposal(old)
+        discard = await _started(overlapped.discard(guild))
+        rebuild = await _started(getattr(overlapped, operation)(guild))
+        disposal.release.set()
+        await discard
+        return old, old_settings, disposal, await rebuild
+
+    old, old_settings, disposal, rebuilt = run(scenario())
+
+    assert factory.built == [old, rebuilt]
+    _assert_registered(overlapped, guild, rebuilt)
+    assert disposal.calls == 1
+    assert old.disposed
+    assert loader.calls == 2
+    assert overlapped.settings(guild) is not None
+    assert overlapped.settings(guild) is not old_settings
+
+
+# An operation that fails or is cancelled lets the one waiting behind it
+# run. The waiter is queued before the first ends: a later call would get
+# a new lock.
+
+
+async def _waiting(operation):
+    """The operation as a task that is waiting for another one"""
+    task = await _started(operation)
+    assert not task.done()
+    return task
+
+
+async def _cancel(task):
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+
+class FailingOnceFactory(Factory):
+    """A Factory whose `fail` lasts for one build."""
+
+    def __call__(self, guild, panel):
+        try:
+            return super().__call__(guild, panel)
+        finally:
+            self.fail = False
+
+
+def test_a_waiter_runs_after_a_reset_whose_build_fails(loader):
+    factory = FailingOnceFactory()
+    sessions = GuildSessions(PanelFactory(), factory, loader)
+    guild = FakeGuild(1)
+
+    async def scenario():
+        old = await sessions.get_or_create(guild)
+        settings = sessions.settings(guild)
+        disposal = HeldDisposal(old)
+        reset = await _started(sessions.reset(guild))
+        waiter = await _waiting(sessions.get_or_create(guild))
+        factory.fail = True
+        disposal.release.set()
+        with pytest.raises(RuntimeError, match="factory failed"):
+            await reset
+        return old, settings, await waiter
+
+    old, settings, controller = run(scenario())
+
+    assert old.disposed
+    _assert_registered(sessions, guild, controller)
+    assert sessions.settings(guild) is settings
+
+
+def test_a_waiter_runs_after_a_registration_whose_build_fails(loader):
+    factory = FailingOnceFactory()
+    sessions = GuildSessions(PanelFactory(), factory, loader)
+    guild = FakeGuild(1)
+
+    async def scenario():
+        loader.release = asyncio.Event()
+        first = await _started(sessions.get_or_create(guild))
+        waiter = await _waiting(sessions.get_or_create(guild))
+        factory.fail = True
+        loader.release.set()
+        with pytest.raises(RuntimeError, match="factory failed"):
+            await first
+        return await waiter
+
+    controller = run(scenario())
+
+    _assert_registered(sessions, guild, controller)
+    # the failed build left the guild its settings
+    assert loader.calls == 1
+
+
+def test_a_waiter_runs_after_a_registration_whose_load_fails(factory):
+    loader = CountingLoader(failures=1)
+    sessions = GuildSessions(PanelFactory(), factory, loader)
+    guild = FakeGuild(1)
+
+    async def scenario():
+        loader.release = asyncio.Event()
+        first = await _started(sessions.get_or_create(guild))
+        waiter = await _waiting(sessions.get_or_create(guild))
+        loader.release.set()
+        with pytest.raises(RuntimeError, match="load failed"):
+            await first
+        return await waiter
+
+    controller = run(scenario())
+
+    assert factory.built == [controller]
+    _assert_registered(sessions, guild, controller)
+
+
+def test_a_waiter_runs_after_a_discard_whose_disposal_raises(overlapped):
+    guild = FakeGuild(1)
+
+    async def scenario():
+        old = await overlapped.get_or_create(guild)
+        settings = overlapped.settings(guild)
+        disposal = HeldDisposal(old, fail=RuntimeError("dispose failed"))
+        discard = await _started(overlapped.discard(guild))
+        waiter = await _waiting(overlapped.get_or_create(guild))
+        disposal.release.set()
+        with pytest.raises(RuntimeError, match="dispose failed"):
+            await discard
+        return old, settings, await waiter
+
+    old, settings, controller = run(scenario())
+
+    assert controller is not old
+    _assert_registered(overlapped, guild, controller)
+    assert overlapped.settings(guild) is not settings
+
+
+def test_a_waiter_runs_after_a_discard_cancelled_in_its_disposal(overlapped):
+    guild = FakeGuild(1)
+
+    async def scenario():
+        old = await overlapped.get_or_create(guild)
+        settings = overlapped.settings(guild)
+        HeldDisposal(old)
+        discard = await _started(overlapped.discard(guild))
+        waiter = await _waiting(overlapped.get_or_create(guild))
+        await _cancel(discard)
+        return old, settings, await waiter
+
+    old, settings, controller = run(scenario())
+
+    assert controller is not old
+    _assert_registered(overlapped, guild, controller)
+    assert overlapped.settings(guild) is not settings
+
+
+def test_a_waiter_runs_after_a_reset_cancelled_in_its_disposal(
+    overlapped, factory
+):
+    guild = FakeGuild(1)
+
+    async def scenario():
+        old = await overlapped.get_or_create(guild)
+        settings = overlapped.settings(guild)
+        HeldDisposal(old)
+        reset = await _started(overlapped.reset(guild))
+        waiter = await _waiting(overlapped.get_or_create(guild))
+        await _cancel(reset)
+        return old, settings, await waiter
+
+    old, settings, controller = run(scenario())
+
+    assert factory.built == [old, controller]
+    _assert_registered(overlapped, guild, controller)
+    assert overlapped.settings(guild) is settings
+
+
+def test_a_waiter_runs_after_a_registration_cancelled_in_its_load(
+    overlapped, factory, loader
+):
+    guild = FakeGuild(1)
+
+    async def scenario():
+        loader.release = asyncio.Event()
+        first = await _started(overlapped.get_or_create(guild))
+        waiter = await _waiting(overlapped.get_or_create(guild))
+        await _cancel(first)
+        loader.release.set()
+        return await waiter
+
+    controller = run(scenario())
+
+    assert factory.built == [controller]
+    _assert_registered(overlapped, guild, controller)
+
+
+def test_a_discard_cancelled_while_it_waits_changes_nothing(
+    overlapped, factory
+):
+    guild = FakeGuild(1)
+
+    async def scenario():
+        old = await overlapped.get_or_create(guild)
+        settings = overlapped.settings(guild)
+        disposal = HeldDisposal(old)
+        reset = await _started(overlapped.reset(guild))
+        discard = await _waiting(overlapped.discard(guild))
+        waiter = await _waiting(overlapped.get_or_create(guild))
+        await _cancel(discard)
+        disposal.release.set()
+        return old, settings, await reset, await waiter
+
+    old, settings, rebuilt, returned = run(scenario())
+
+    assert returned is rebuilt
+    assert factory.built == [old, rebuilt]
+    _assert_registered(overlapped, guild, rebuilt)
+    assert overlapped.settings(guild) is settings
+
+
 FIRST_CHANNEL = SimpleNamespace(id=10)
 SECOND_CHANNEL = SimpleNamespace(id=20)
 
@@ -910,7 +1311,10 @@ def test_a_failed_auto_join_is_printed_and_not_retried(
         await joining_sessions.auto_join(guild)
         return controller
 
-    assert run(scenario()).joins == [FIRST_CHANNEL]
+    controller = run(scenario())
+
+    assert controller.joins == [FIRST_CHANNEL]
+    _assert_registered(joining_sessions, guild, controller)
     assert (
         "Couldn't autojoin VC at guild 1: no route to voice"
         in capsys.readouterr().err
@@ -977,5 +1381,82 @@ def test_a_registration_whose_build_fails_owes_no_auto_join(
         controller = await joining_sessions.reset(guild)
         await joining_sessions.auto_join(guild)
         return controller
+
+    assert run(scenario()).joins == []
+
+
+@pytest.fixture
+def held_joining_sessions(factory, monkeypatch):
+    """Such a registry, and the Hold its settings loads wait on."""
+    monkeypatch.setattr(config, "GLOBAL_DISABLE_AUTOJOIN_VC", False)
+    loading = Hold()
+
+    async def held_loader(guilds):
+        await loading()
+        return await load_auto_join_settings(guilds)
+
+    return GuildSessions(PanelFactory(), factory, held_loader), loading
+
+
+def test_overlapping_registrations_auto_join_once(held_joining_sessions):
+    sessions, loading = held_joining_sessions
+    guild = TwoChannelGuild()
+
+    async def register_and_join():
+        controller = await sessions.get_or_create(guild)
+        await sessions.auto_join(guild)
+        return controller
+
+    async def scenario():
+        first = await _started(register_and_join())
+        second = await _waiting(register_and_join())
+        loading.release.set()
+        return await asyncio.gather(first, second)
+
+    first, second = run(scenario())
+
+    assert first is second
+    assert first.joins == [FIRST_CHANNEL]
+
+
+@pytest.mark.parametrize("operation", ["reset", "discard"])
+def test_a_pending_auto_join_holds_nothing_up(joining_sessions, operation):
+    guild = TwoChannelGuild()
+
+    async def scenario():
+        controller = await joining_sessions.get_or_create(guild)
+        controller.on_join = hold = Hold()
+        joining = asyncio.ensure_future(joining_sessions.auto_join(guild))
+        await hold.entered.wait()
+
+        await getattr(joining_sessions, operation)(guild)
+
+        assert not joining.done()
+        hold.release.set()
+        await joining
+        return controller
+
+    joined = run(scenario())
+
+    assert joined.disposed
+    assert joining_sessions.controller(guild) is not joined
+
+
+def test_a_discard_during_a_first_registration_drops_its_auto_join(
+    held_joining_sessions,
+):
+    """The registration the discard waited for owes an auto-join only
+    once it has built: the discard drops that one too."""
+    sessions, loading = held_joining_sessions
+    guild = TwoChannelGuild()
+
+    async def scenario():
+        registration = await _started(sessions.get_or_create(guild))
+        discard = await _waiting(sessions.discard(guild))
+        loading.release.set()
+        await asyncio.gather(registration, discard)
+        rebuilt = await sessions.reset(guild)
+        await sessions.auto_join(guild)
+        return rebuilt
 
     assert run(scenario()).joins == []

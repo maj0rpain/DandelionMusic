@@ -1,4 +1,5 @@
-"""An in-memory database with the real schema, for tests.
+"""An in-memory database with the real schema, for tests: the first one
+for a `settings` module is migrated, later ones replay its schema.
 
 Shared by the saved-playlists, guild whitelist, guild settings and
 AudioController tests, so the StaticPool detail lives in one place. It
@@ -8,23 +9,57 @@ that the `on_ready` and whitelist-admission tests share.
 
 import asyncio
 import contextlib
+import weakref
 from typing import AsyncIterator
 
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
+# The schema statements each `settings` object's migration left. Weak
+# keys: a `musicbot.settings` the controller seam dropped is not kept
+# alive, and a later module cannot be taken for it, as with `id()`.
+_migrated_schemas = weakref.WeakKeyDictionary()
+
+
+async def _read_schema(conn):
+    """The statements that recreate the database's schema, in order.
+    Automatic indexes have no `sql`; their table's statement makes them."""
+    rows = await conn.exec_driver_sql(
+        "SELECT sql FROM sqlite_master WHERE sql IS NOT NULL ORDER BY rowid"
+    )
+    return list(rows.scalars())
+
+
+async def _create_schema(conn, settings):
+    """Migrate the first database for `settings`, and replay that
+    migration's schema on every later one."""
+    if settings not in _migrated_schemas:
+        await conn.run_sync(settings.run_migrations)
+        _migrated_schemas[settings] = await _read_schema(conn)
+        return
+    for statement in _migrated_schemas[settings]:
+        await conn.exec_driver_sql(statement)
+    await conn.commit()
+
 
 @contextlib.asynccontextmanager
 async def in_memory_db(settings) -> AsyncIterator[sessionmaker]:
-    """Yields an AsyncSession sessionmaker over a fresh in-memory sqlite
-    database migrated by `settings.run_migrations`; disposes it on
-    exit. StaticPool keeps the single connection the in-memory database
-    lives in alive across sessions."""
+    """Yields an AsyncSession sessionmaker over a fresh, empty in-memory
+    sqlite database; disposes it on exit. StaticPool keeps the single
+    connection the in-memory database lives in alive across sessions.
+
+    The first database for a `settings` object is migrated by
+    `settings.run_migrations`; later ones replay the schema statements
+    that migration left. A failed migration keeps nothing, so the next
+    call migrates again. Two limits: table metadata changed after the
+    first database goes undetected (the earlier schema is replayed), and
+    a replay carries the schema only, so the migration must write no
+    rows."""
     engine = create_async_engine("sqlite+aiosqlite://", poolclass=StaticPool)
     try:
         async with engine.connect() as conn:
-            await conn.run_sync(settings.run_migrations)
+            await _create_schema(conn, settings)
         yield sessionmaker(engine, expire_on_commit=False, class_=AsyncSession)
     finally:
         await engine.dispose()
