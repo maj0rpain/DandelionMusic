@@ -304,6 +304,7 @@ d!shutdown
 ```
 
 * Owner only. Stops the bot completely. May be useful after you move the bot to background.
+* Under Docker Compose the container restarts afterwards (`restart: unless-stopped`); run `docker compose stop` on the host to stop it.
 * Note that `d!shutdown`, `d!update` and `d!execute` have no slash variant, unlike the other commands. This allows them to be hidden.
 
 ```
