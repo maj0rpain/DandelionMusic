@@ -770,6 +770,9 @@ def test_env_sample_supported_extensions_match_the_default(config_factory):
     sample = (REPO_ROOT / ".env.sample").read_text()
     (line,) = re.findall(r"^SUPPORTED_EXTENSIONS=.*$", sample, re.M)
     config = config_factory(SECRETS_ENV + line + "\n")
+    # python-dotenv skips a badly quoted line, and the option would then
+    # load as its default anyway.
+    assert "SUPPORTED_EXTENSIONS" in os.environ
     assert config.SUPPORTED_EXTENSIONS == Config.SUPPORTED_EXTENSIONS
 
 
