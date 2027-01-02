@@ -130,10 +130,12 @@ class FailingSessionFactory:
 
 class MusicBotRun:
     """What `run_musicbot` saw: the ids `register` was called with, the
-    panel-refresh starts, and whether `absolutely_ready` is done."""
+    ids the join step was asked for, the panel-refresh starts, and
+    whether `absolutely_ready` is done."""
 
     def __init__(self):
         self.registered = []
+        self.auto_joined = []
         self.started = []
         self.ready = False
 
@@ -145,12 +147,17 @@ def run_musicbot(
     scenario=None,
     fail_register=(),
     fail_settings=False,
+    on_auto_join=None,
+    real_registration=False,
 ):
     """Build a real `MusicBot` over an in-memory database whitelisting the
     ids in `listed`, and run `await scenario(bot)` (default
     `bot.on_ready()`). `guilds`, when given, is patched onto
     `MusicBot.guilds`. `register` is recorded and raises for an id in
     `fail_register`; `sessions.load_settings` raises when `fail_settings`.
+    With `real_registration` both are left real, and neither switch applies.
+    The join step, `sessions.auto_join`, is recorded and then awaits
+    `on_auto_join(guild)`, when given, which may wait or raise.
     The panel-refresh loop reads as not running and its `start` is
     recorded. Returns a `MusicBotRun`."""
     from discord_fakes import real_music_bot
@@ -175,8 +182,15 @@ def run_musicbot(
             if fail_settings:
                 raise RuntimeError("settings down")
 
-        monkeypatch.setattr(bot, "register", register)
-        monkeypatch.setattr(bot.sessions, "load_settings", load_settings)
+        async def auto_join(guild):
+            out.auto_joined.append(guild.id)
+            if on_auto_join is not None:
+                await on_auto_join(guild)
+
+        if not real_registration:
+            monkeypatch.setattr(bot, "register", register)
+            monkeypatch.setattr(bot.sessions, "load_settings", load_settings)
+        monkeypatch.setattr(bot.sessions, "auto_join", auto_join)
         panels = type(bot.refresh_panels)
         monkeypatch.setattr(panels, "is_running", lambda self: False)
         monkeypatch.setattr(
