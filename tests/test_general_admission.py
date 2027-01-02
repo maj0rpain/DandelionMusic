@@ -177,7 +177,7 @@ def test_connect_out_of_voice_says_connected():
     assert order == ["defer", "send"]
 
 
-def test_connect_out_of_a_bots_only_channel_says_moved():
+def test_connect_out_of_a_bots_only_channel_says_moved(no_sleep):
     refusal, sent, events, order = connect(bot=BOTS_ONLY, rule=False)
     assert refusal is None
     assert sent == ["Moved to your voice channel."]
