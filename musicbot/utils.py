@@ -12,7 +12,6 @@ from typing import (
     Iterable,
     Optional,
     Union,
-    List,
 )
 
 from discord import (
@@ -30,6 +29,10 @@ from musicbot.urltext import SiteTypes, bare_url
 # avoiding circular import
 if TYPE_CHECKING:
     from musicbot.bot import Context, MusicBot
+
+    # musicbot.settings is not circular, but type-only: the loader's
+    # worker processes import this module, and a runtime import would load
+    # SQLAlchemy and Alembic in each of them
     from musicbot.settings import GuildSettings
     from musicbot.audiocontroller import AudioController
 
@@ -216,12 +219,6 @@ def songs_embed(title: str, songs: Iterable[Song]) -> Embed:
         )
 
     return embed
-
-
-def chunks(lst: list, n: int) -> List[list]:
-    """Yield successive n-sized chunks from lst."""
-    for i in range(0, len(lst), n):
-        yield lst[i : i + n]
 
 
 class Timer:

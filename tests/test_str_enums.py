@@ -10,7 +10,7 @@ from musicbot.playlist import (
     PauseState,
     PlaylistErrorText,
 )
-from musicbot.settings import ConversionErrorText, SettingsEmbed
+from musicbot.setting_descriptors import ConversionErrorText, SettingsEmbed
 
 ENUMS = [
     LoopMode,

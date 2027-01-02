@@ -7,6 +7,7 @@ whitelist, which the database owns instead.
 
 import re
 import shlex
+from functools import cache
 from pathlib import Path
 
 import jsonc
@@ -316,6 +317,8 @@ def test_dockerfile_compiles_before_switching_user():
     assert all(i < first_user for i in _compileall_indices(commands))
 
 
+# The cached result is shared between tests: never mutate it.
+@cache
 def _compose_services():
     import yaml
 

@@ -1,5 +1,7 @@
 """Structural tests over the repository's CI and release pipeline files."""
 
+from functools import cache
+
 import yaml
 
 from helpers import REPO_ROOT, dockerfile_commands, shell_commands
@@ -7,10 +9,13 @@ from helpers import REPO_ROOT, dockerfile_commands, shell_commands
 WORKFLOWS = REPO_ROOT / ".github" / "workflows"
 
 
+# The cached loaders' results are shared between tests: never mutate them.
+@cache
 def _load(name):
     return yaml.safe_load((WORKFLOWS / name).read_text())
 
 
+@cache
 def _dependabot():
     return yaml.safe_load(
         (REPO_ROOT / ".github" / "dependabot.yml").read_text()
