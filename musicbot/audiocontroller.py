@@ -23,7 +23,7 @@ from config import config
 from musicbot import library, loader, playlists, utils
 from musicbot.outcome import BatchReport, EnqueueOutcome, OutcomeKind
 from musicbot.song import Song
-from musicbot.linkutils import ALLOWED_REMOTE_SCHEMES, SiteTypes
+from musicbot.urltext import ALLOWED_REMOTE_SCHEMES, SiteTypes
 from musicbot.message_link import CheckedTrack
 from musicbot.panel_snapshot import PanelSnapshot
 from musicbot.playback import Playback, PlaybackState
