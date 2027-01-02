@@ -67,7 +67,7 @@ class Config:
     # allow or disallow editing the vc_timeout guild setting
     ALLOW_VC_TIMEOUT_EDIT = True
 
-    # maximum of 25
+    # from 0 to 25
     MAX_SONG_PRELOAD = 25
     # how many results to display in d!search
     SEARCH_RESULTS = 5
@@ -253,9 +253,10 @@ class Config:
             if not os.environ.get(key) and os.environ.get(alias):
                 current_cfg[key] = get_env_var(alias, current_cfg[key])
 
-        # Embeds are limited to 25 fields
-        current_cfg["MAX_SONG_PRELOAD"] = min(
-            current_cfg["MAX_SONG_PRELOAD"], 25
+        # Embeds are limited to 25 fields; a negative count breaks the
+        # preload sweep and shortens the queue listing
+        current_cfg["MAX_SONG_PRELOAD"] = max(
+            0, min(current_cfg["MAX_SONG_PRELOAD"], 25)
         )
 
         # Keycap emoji exist only for 0-9, and a search needs one result
