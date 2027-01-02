@@ -74,10 +74,10 @@ def ensure_sqlite_parent(url: str) -> None:
     """Create the directory a sqlite database is going to live in.
 
     sqlite refuses to create a missing parent and fails with a bare
-    "unable to open database file". The default database now sits in
-    data/, which exists in a repo checkout (data/.gitkeep) and is
-    created by docker-compose's mount - but not in a run from any other
-    working directory that lacks it.
+    "unable to open database file". The database that .env.sample and
+    docker-compose.yaml configure sits in data/, which exists in a repo
+    checkout (data/.gitkeep) and is created by docker-compose's mount -
+    but not in a run from any other working directory that lacks it.
     """
     if not url.startswith("sqlite"):
         return

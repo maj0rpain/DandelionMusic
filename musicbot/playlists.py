@@ -11,7 +11,7 @@ by a ``PlaylistRef``; ``get`` hands back a ``PlaylistContents``, so the
 row itself never leaves this module.
 
 Failures the caller must tell apart are raised as the exceptions
-below; ``get`` returns ``None`` for a missing playlist instead.
+below; ``get`` raises ``PlaylistNotFound`` for a missing playlist.
 """
 
 import json
