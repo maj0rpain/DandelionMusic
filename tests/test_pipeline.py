@@ -1,4 +1,4 @@
-"""Structural tests over the repository's CI and release pipeline files."""
+"""Structural tests over the repository's CI pipeline files."""
 
 from functools import cache
 
