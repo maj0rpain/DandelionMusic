@@ -1990,7 +1990,7 @@ def test_restore_during_a_pending_start_is_refused(
 
 
 def _load_backup_of(controller, monkeypatch, *titles):
-    """Reloads a playlist backup holding `titles`, as the first half of
+    """Reloads a queue backup holding `titles`, as the first half of
     a restore does."""
     _fake_ffmpeg(monkeypatch)
     _queue(controller, *titles)
@@ -2012,8 +2012,10 @@ def test_a_restore_overtaken_by_a_playing_start_is_refused(
         await controller.ensure_playing()
         if pause:
             controller.guild.voice_client.pause()
+        await controller.backup.flush()
         before = (_titles(controller), backup.read_bytes())
         result = await controller.start_restored()
+        await controller.backup.flush()
         return result, before, (_titles(controller), backup.read_bytes())
 
     result, before, after = _run(controller, scenario)
