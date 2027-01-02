@@ -76,6 +76,8 @@
   "HELP_MOVE_LONG": "Moves song from src_pos (default: last song) to dest_pos (default: 2, after the current song).",
   "HELP_YT_SHORT": "Play a supported link or search on youtube",
   "HELP_YT_LONG": "{prefix}p [link/video title/keywords/playlist/soundcloud link/spotify link/bandcamp link/twitter link]",
+  "HELP_PLAYNEXT_SHORT": "Play a supported link or search result right after the current song\nA playlist of more than one track is added to the end of the queue instead.",
+  "HELP_PLAYNEXT_LONG": "{prefix}pn [link/video title/keywords]",
   "HELP_SEARCH_SHORT": "Search song on YouTube",
   "HELP_SEARCH_LONG": "Allows to choose one of {SEARCH_RESULTS} search results for a song",
   "HELP_PING_SHORT": "Pong",
