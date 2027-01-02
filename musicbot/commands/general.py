@@ -8,6 +8,13 @@ from discord.ext.commands.view import StringView
 
 from config import config
 from musicbot import admission
+from musicbot.admission import (
+    CheckError,
+    dj_check,
+    get_settings,
+    joining_command,
+    settings_admin_check,
+)
 from musicbot.bot import MusicBot
 from musicbot.setting_descriptors import (
     SETTINGS,
@@ -16,13 +23,6 @@ from musicbot.setting_descriptors import (
     format_settings,
     reset_setting,
     update_setting,
-)
-from musicbot.utils import (
-    CheckError,
-    dj_check,
-    get_settings,
-    joining_command,
-    settings_admin_check,
 )
 
 # the group's default subcommand, and the one word that is not an

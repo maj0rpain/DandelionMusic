@@ -64,9 +64,10 @@ def spotify_session() -> requests.Session:
     """A requests session whose retries match spotipy's own defaults,
     except that a Retry-After wait is capped at RETRY_AFTER_MAX.
 
-    Hand-copied from spotipy 2.26.0. connect, read, allowed_methods and
-    backoff_factor are copied from Spotify._build_session; total and
-    status are read from Spotify.max_retries and status_forcelist from
+    Hand-copied from spotipy 2.26.1. connect, read, allowed_methods,
+    raise_on_status and backoff_factor are copied from
+    Spotify._build_session; total and status are read from
+    Spotify.max_retries and status_forcelist from
     Spotify.default_retry_codes. retry_after_max is our one addition.
     tests/test_worker_network_limits.py fails if spotipy drifts."""
     retry = Retry(
@@ -75,6 +76,9 @@ def spotify_session() -> requests.Session:
         read=False,
         allowed_methods=frozenset(["GET", "POST", "PUT", "DELETE"]),
         status=Spotify.max_retries,
+        # the last response is returned once retries run out, so spotipy
+        # reports its real status and message
+        raise_on_status=False,
         backoff_factor=0.3,
         status_forcelist=Spotify.default_retry_codes,
         retry_after_max=RETRY_AFTER_MAX,
@@ -483,6 +487,12 @@ def get_ie(url: str) -> Optional[ExtractorT]:
     return None
 
 
+def has_supported_extension(name: str) -> bool:
+    """The one supported-extension rule: whether a file name or a URL's
+    path ends in one of SUPPORTED_EXTENSIONS, in any letter case."""
+    return name.lower().endswith(config.SUPPORTED_EXTENSIONS)
+
+
 def _is_search_extractor(ie: Optional[ExtractorT]) -> bool:
     """Whether ie is of yt-dlp's search-extractor family. A lazy class
     does not subclass the real base class, only its lazy stand-in."""
@@ -526,7 +536,7 @@ def identify_url(url: str) -> Union[SiteTypes, ExtractorT]:
     if ie := get_ie(url):
         return ie
 
-    if parsed.path.lower().endswith(config.SUPPORTED_EXTENSIONS):
+    if has_supported_extension(parsed.path):
         return SiteTypes.CUSTOM
 
     # If no match
