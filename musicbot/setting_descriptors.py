@@ -14,6 +14,7 @@ from typing import (
 
 import discord
 from discord import (
+    Emoji,
     TextChannel,
     VoiceChannel,
     Thread,
@@ -29,7 +30,6 @@ from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from config import config
 from musicbot.keyed_locks import KeyedLocks
 from musicbot.settings import GuildSettings
-from musicbot.utils import get_emoji
 
 # avoiding circular import
 if TYPE_CHECKING:
@@ -86,6 +86,12 @@ def convert_volume(ctx: "Context", value: int) -> int:
     if value > 100 or value < 0:
         raise ConversionError(ConversionErrorText.INVALID_VOLUME)
     return value
+
+
+def get_emoji(bot: "MusicBot", string: str) -> Optional[Union[str, Emoji]]:
+    if string.isdecimal():
+        return utils.get(bot.emojis, id=int(string))
+    return string
 
 
 def _name_or_none(found) -> Optional[str]:

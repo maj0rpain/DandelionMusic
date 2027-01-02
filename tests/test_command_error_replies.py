@@ -14,7 +14,7 @@ from discord.ext import commands
 from config import config
 from musicbot import bot as bot_module
 from musicbot.loader import SongError
-from musicbot.utils import CheckError
+from musicbot.admission import CheckError
 from discord_fakes import RecordingCtx, http_error, real_music_bot
 from helpers import run
 

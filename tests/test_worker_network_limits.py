@@ -95,8 +95,8 @@ def test_a_rate_limited_request_retries_briefly_then_gives_up(
 ):
     sleeps = []
     monkeypatch.setattr(time, "sleep", sleeps.append)
-    with pytest.raises(requests.exceptions.RetryError):
-        linkutils.spotify_session().get(rate_limiting_server)
+    response = linkutils.spotify_session().get(rate_limiting_server)
+    assert response.status_code == 429
     assert _Always429.hits == Spotify.max_retries + 1  # and its retries
     assert sleeps
     assert max(sleeps) <= linkutils.RETRY_AFTER_MAX

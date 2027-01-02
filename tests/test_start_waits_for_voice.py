@@ -8,8 +8,8 @@ import types
 
 import pytest
 
+from musicbot.admission import VC_CONNECT_TIMEOUT
 from musicbot.outcome import OutcomeKind
-from musicbot.utils import VC_CONNECT_TIMEOUT
 from controller_helpers import (
     _backup,
     _fake_ffmpeg,

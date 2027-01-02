@@ -1,9 +1,10 @@
 import discord
 from discord.ext import commands
-from musicbot import admission, linkutils, loader, utils
+from musicbot import admission, linkutils, loader
 from musicbot.message_link import gate_or_refuse
 from musicbot.bot import MusicBot
 from musicbot.outcome import send_outcome
+from musicbot.setting_descriptors import get_emoji
 from musicbot.urltext import SiteTypes, get_urls, normalize_track
 
 SUPPORTED_SITES = (
@@ -45,7 +46,7 @@ class Button(commands.Cog):
         if not admission.command_channel_allows(sett, message.channel.id):
             return
 
-        emoji = utils.get_emoji(self.bot, button)
+        emoji = get_emoji(self.bot, button)
         if not emoji:
             return
 
@@ -105,7 +106,7 @@ class Button(commands.Cog):
                 admitted = await admission.check(
                     ctx, admission.RequestKind.REACTION
                 )
-            except utils.CheckError:
+            except admission.CheckError:
                 return
             checked_tracks = []
             for url in links:
@@ -116,7 +117,7 @@ class Button(commands.Cog):
                 return
             try:
                 audiocontroller = await admitted.enter()
-            except utils.CheckError:
+            except admission.CheckError:
                 return
             if sett.command_channel:
                 channel = serv.get_channel_or_thread(int(sett.command_channel))
