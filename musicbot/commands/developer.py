@@ -174,7 +174,7 @@ class Developer(commands.Cog):
             await ctx.send("Whitelist is disabled.")
             return
         lines = [_guild_line(ctx.bot, id_) for id_ in whitelist]
-        await ctx.send("```\n" + "\n".join(lines) + "```")
+        await _send_pages(ctx, "\n".join(lines))
 
     _show_guild_whitelist = _guild_whitelist.command(name="show", hidden=True)(
         commands.check(owner_check)(_show_guild_whitelist_callback)
@@ -200,15 +200,19 @@ class Developer(commands.Cog):
                 " changed. Add this guild's id first."
             )
             return
+        lines = [_guild_line(ctx.bot, g) for g in change.to_leave]
         if change.outcome is Outcome.ENABLED:
             message = "Whitelist updated, the whitelist is now enabled."
-            if change.to_leave:
-                lines = [_guild_line(ctx.bot, g) for g in change.to_leave]
-                message += " Leaving these guilds:\n" + "\n".join(lines)
+            if lines:
+                message += " Leaving these guilds:"
         else:
             message = "Whitelist updated."
-        await ctx.send(message)
-        await ctx.bot.leave_guilds(change.to_leave)
+        # the change is saved: leave even when the reply fails
+        try:
+            await ctx.send(message)
+            await _send_pages(ctx, "\n".join(lines))
+        finally:
+            await ctx.bot.leave_guilds(change.to_leave)
 
     async def _guild_whitelist_remove_autocomplete(
         self, interaction: discord.Interaction, current: str
@@ -235,20 +239,23 @@ class Developer(commands.Cog):
         change = await guild_whitelist.remove(
             ctx.bot.DbSession, id, [g.id for g in ctx.bot.guilds]
         )
-        if change.outcome is Outcome.NOT_LISTED:
-            await ctx.send("That guild is not whitelisted.")
-        elif change.outcome is Outcome.DISABLED:
-            await ctx.send(
-                "Whitelist updated. The whitelist is now empty and"
-                " therefore disabled."
-            )
-        else:
-            await ctx.send(
-                "Whitelist updated, leaving the guild."
-                if change.to_leave
-                else "Whitelist updated."
-            )
-        await ctx.bot.leave_guilds(change.to_leave)
+        # a removal is saved by now: leave even when the reply fails
+        try:
+            if change.outcome is Outcome.NOT_LISTED:
+                await ctx.send("That guild is not whitelisted.")
+            elif change.outcome is Outcome.DISABLED:
+                await ctx.send(
+                    "Whitelist updated. The whitelist is now empty and"
+                    " therefore disabled."
+                )
+            else:
+                await ctx.send(
+                    "Whitelist updated, leaving the guild."
+                    if change.to_leave
+                    else "Whitelist updated."
+                )
+        finally:
+            await ctx.bot.leave_guilds(change.to_leave)
 
 
 async def setup(bot: MusicBot):
