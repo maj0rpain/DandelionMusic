@@ -52,7 +52,7 @@ Install `ffmpeg` and `libopus` packages.
 Button play plugin:
 * Set emoji with the setting command to enable this feature
 * Emote must be available for bot
-* Needs Manage Message permissions
+* Needs the Add Reactions and Read Message History permissions; with Manage Messages it also removes the reaction of a member who clicks the button while in a voice channel
 * With a command channel set, the button is offered only under links posted in that channel
 
 <a id="custom-cookies"></a>
