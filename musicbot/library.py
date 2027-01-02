@@ -10,7 +10,6 @@ import os
 from pathlib import Path, PurePath, PureWindowsPath
 from typing import (
     Dict,
-    Iterator,
     List,
     Mapping,
     NamedTuple,
@@ -574,26 +573,6 @@ class LibraryIndex:
             None, self.search, query, limit
         )
 
-    # -- temporary read-only mapping access (#1581) -----------------
-    # For callers that still read the index as a nested mapping; goes
-    # with the last of them.
-
-    def __getitem__(self, artist: str) -> Dict[str, Tuple[LibrarySong, ...]]:
-        albums = self._artists[artist].albums
-        return {name: album.songs for name, album in albums.items()}
-
-    def __iter__(self) -> Iterator[str]:
-        return iter(self._artists)
-
-    def get(self, artist: str, default=None):
-        return self[artist] if artist in self._artists else default
-
-    def keys(self):
-        return self._artists.keys()
-
-    def items(self):
-        return [(artist, self[artist]) for artist in self]
-
 
 # The index last swapped in; build_index replaces it, under the lock.
 _current = LibraryIndex({}, root=None, generation=0)
@@ -811,67 +790,3 @@ def track_path_from_uri(uri: str) -> Optional[Path]:
     path = Path(path)
     is_file = _guarded(Path.is_file, path, _TRACK_WARNING, False)
     return path if is_file else None
-
-
-# -- temporary (#1581) ------------------------------------------------
-# The free functions and accessors LibraryIndex and current() replace.
-# They stay until their last caller has moved.
-
-
-def get_index() -> LibraryIndex:
-    return current()
-
-
-def index_generation() -> int:
-    return current().generation
-
-
-def albums_of(index: LibraryIndex, artist: str) -> List[str]:
-    return list(index.albums(artist))
-
-
-def sample_track(
-    index: LibraryIndex, artist: str, album: Optional[str]
-) -> Optional[Tuple[str, str, str]]:
-    return index.sample(artist, album)
-
-
-def search(
-    index: LibraryIndex, query: str, limit: int = 5
-) -> List[SearchResult]:
-    return index.search(query, limit)
-
-
-async def search_async(
-    index: LibraryIndex, query: str, limit: int = 5
-) -> List[SearchResult]:
-    return await index.search_async(query, limit)
-
-
-def tracks_for(
-    index: LibraryIndex,
-    artist: str,
-    album: Optional[str] = None,
-    filename: Optional[str] = None,
-) -> List[Tuple[str, str, str]]:
-    return index.tracks(artist, album, filename)
-
-
-def counts(index: LibraryIndex) -> Tuple[int, int, int]:
-    return index.counts()
-
-
-def artist_stats(index: LibraryIndex, artist: str) -> LevelStats:
-    return index.stats(artist)
-
-
-def album_stats(index: LibraryIndex, artist: str, album: str) -> LevelStats:
-    return index.stats(artist, album)
-
-
-def song_path(artist: str, album: str, filename: str) -> Path:
-    return current().path(artist, album, filename)
-
-
-def song_uri(artist: str, album: str, filename: str) -> str:
-    return song_path(artist, album, filename).as_uri()

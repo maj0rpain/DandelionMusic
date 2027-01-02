@@ -138,13 +138,3 @@ def test_the_uri_check_keeps_the_built_root_until_the_next_build(
     repointed = other.resolve() / "A" / "B" / "t.flac"
     assert library.track_path_from_uri(built.as_uri()) == built
     assert library.track_path_from_uri(repointed.as_uri()) is None
-
-
-def test_the_temporary_accessors_read_the_current_index(root):
-    """Temporary (#1581): goes with the accessors it covers."""
-    index = library.build_index()
-    track = ("A", "B", "t.flac")
-    assert library.get_index() is index
-    assert library.index_generation() == index.generation
-    assert library.song_path(*track) == index.path(*track)
-    assert library.song_uri(*track) == index.path(*track).as_uri()

@@ -83,6 +83,24 @@ class TestImmutability:
             setattr(library_index({}), name, 1)
 
 
+class TestNoMappingAccess:
+    def test_subscripting_raises(self):
+        with pytest.raises(TypeError):
+            INDEX["Radiohead"]
+
+    def test_iterating_raises(self):
+        with pytest.raises(TypeError):
+            iter(INDEX)
+
+    @pytest.mark.parametrize("name", ["get", "keys", "items"])
+    def test_it_has_no_mapping_method(self, name):
+        assert not hasattr(INDEX, name)
+
+    def test_two_indexes_of_the_same_mapping_are_not_equal(self):
+        artists = {"Artist": {"Album": [library_song("one")]}}
+        assert library_index(artists) != library_index(artists)
+
+
 class TestTracks:
     def test_a_song_stands_for_itself(self):
         assert INDEX.tracks("Radiohead", "Kid A", "01 - Zoo.flac") == [
@@ -337,21 +355,3 @@ class TestSearch:
         loop_thread = run(search_and_name_the_loop_thread())
         assert len(threads) == 1
         assert threads[0] != loop_thread
-
-
-def test_the_temporary_functions_answer_as_the_index_does():
-    """Temporary (#1581): goes with the free functions and the mapping
-    access it covers."""
-    scope = ("Radiohead", "Kid A")
-    assert library.albums_of(INDEX, "Radiohead") == ["Kid A", "OK Computer"]
-    assert library.sample_track(INDEX, *scope) == INDEX.sample(*scope)
-    assert library.tracks_for(INDEX, *scope) == INDEX.tracks(*scope)
-    assert library.counts(INDEX) == INDEX.counts()
-    assert library.artist_stats(INDEX, "Radiohead") == INDEX.stats("Radiohead")
-    assert library.album_stats(INDEX, *scope) == INDEX.stats(*scope)
-    assert library.search(INDEX, "zoo") == INDEX.search("zoo")
-    assert run(library.search_async(INDEX, "zoo")) == INDEX.search("zoo")
-    assert list(INDEX) == list(INDEX.keys())
-    assert dict(INDEX.items()) == {name: INDEX[name] for name in INDEX}
-    assert list(INDEX["Radiohead"]["Kid A"]) == list(INDEX.songs(*scope))
-    assert INDEX.get("Nobody", {}) == {}
