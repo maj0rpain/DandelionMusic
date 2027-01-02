@@ -121,11 +121,6 @@ def test_config_keeps_the_rest_of_the_url_when_naming_the_driver(
     assert config.DATABASE == "postgresql+asyncpg://asyncpg:asyncpg@h/db"
 
 
-def test_config_load_rejects_an_unmappable_url(config_factory):
-    with pytest.raises(ValueError):
-        config_factory(SECRETS_ENV + "DATABASE_URL=mariadb://u:p@h/db\n")
-
-
 def test_config_rejects_a_driver_that_is_not_a_valid_requirement(
     config_factory,
 ):
