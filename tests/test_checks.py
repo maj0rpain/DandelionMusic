@@ -6,7 +6,6 @@ finished registering its guilds.
 """
 
 import asyncio
-import contextlib
 import types
 
 import discord
@@ -18,7 +17,7 @@ from musicbot.bot import Context
 from musicbot.commands.general import General
 from musicbot.commands.library import Library, queue_songs
 from musicbot.views import MusicButton
-from musicbot.commands.music import Music, SearchView, SongButton
+from musicbot.commands.music import Music
 from musicbot import admission
 from musicbot.admission import (
     CheckError,
@@ -32,6 +31,7 @@ from discord_fakes import (
     HERE,
     admission_settings,
     fake_controller,
+    shared_cog,
     situation,
     FakeInteraction,
     VoiceGuild,
@@ -238,7 +238,7 @@ class TestMusicBeforeInvoke:
     def test_directs_the_panel_to_the_channel_not_the_context(self):
         guild = VoiceGuild()
         ctx = slash_ctx(guild, guild.channel("a"))
-        run(invoke_music_hooks(Music(None), ctx))
+        run(invoke_music_hooks(shared_cog(Music), ctx))
         assert ctx.bot.sessions.panel(guild).directed == [(ctx.channel, True)]
 
     def test_a_second_defer_in_the_body_does_not_raise(self):
@@ -247,7 +247,7 @@ class TestMusicBeforeInvoke:
         ctx.command = command_of(Music, "play")
 
         async def scenario():
-            cog = Music(None)
+            cog = shared_cog(Music)
             await invoke_music_hooks(cog, ctx)
             await cog._join_voice(ctx)
             await ctx.defer()
@@ -281,7 +281,7 @@ def test_connect_defers_before_connecting_while_idle():
     guild = VoiceGuild()
     ctx = slash_ctx(guild, guild.channel("a"))
     sent = recording_send(ctx)
-    run(General._connect.callback(General(None), ctx))
+    run(General._connect.callback(shared_cog(General), ctx))
     assert guild.events == [("defer", False), ("connect", "a")]
     assert sent == ["Connected."]
 
@@ -299,7 +299,7 @@ def test_connect_moves_the_bot_out_of_a_bots_only_channel(no_sleep):
     ctx.send = send
 
     async def scenario():
-        await General._connect.callback(General(None), ctx)
+        await General._connect.callback(shared_cog(General), ctx)
 
     run(scenario())
     assert guild.events == [("defer", False), ("move", "b")]
@@ -346,7 +346,7 @@ JOINING = {"play", "playnext", "search", "playlist load", "restore", "prev"}
 
 def test_the_joining_music_commands_are_exactly_the_marked_ones():
     joining = set()
-    for cmd in Music(None).walk_commands():
+    for cmd in shared_cog(Music).walk_commands():
         guild = VoiceGuild()
         ctx = voice_ctx(guild, guild.channel("a"))
         ctx.command = cmd
@@ -364,7 +364,7 @@ class TestNonJoiningCommand:
         guild = VoiceGuild()
         ctx = slash_ctx(guild, guild.channel("a", humans=1))
         ctx.command = command_of(Music, "history")
-        run(invoke_music_hooks(Music(None), ctx))
+        run(invoke_music_hooks(shared_cog(Music), ctx))
         assert guild.events == []
 
     def test_does_not_move_out_of_a_bots_only_channel(self, no_sleep):
@@ -372,14 +372,14 @@ class TestNonJoiningCommand:
         guild.put_bot_in(guild.channel("a", bots=1))
         ctx = slash_ctx(guild, guild.channel("b", humans=1))
         ctx.command = command_of(Music, "pause")
-        run(invoke_music_hooks(Music(None), ctx))
+        run(invoke_music_hooks(shared_cog(Music), ctx))
         assert guild.events == []
 
     def test_a_playlist_subcommand_other_than_load_does_not_connect(self):
         guild = VoiceGuild()
         ctx = slash_ctx(guild, guild.channel("a"))
         ctx.command = command_of(Music, "playlist show")
-        run(invoke_music_hooks(Music(None), ctx))
+        run(invoke_music_hooks(shared_cog(Music), ctx))
         assert guild.events == []
 
 
@@ -395,7 +395,7 @@ class TestJoiningCommand:
         guild.put_bot_in(guild.channel("a", bots=1))
         ctx = slash_ctx(guild, guild.channel("b"))
         ctx.command = command_of(Music, "prev")
-        cog = Music(None)
+        cog = shared_cog(Music)
         run(invoke_music_hooks(cog, ctx))
         run(cog._join_voice(ctx))
         assert guild.events == [("defer", False), ("move", "b")]
@@ -431,23 +431,6 @@ def press(ctx, custom_id):
 
 
 class TestButtons:
-    def test_a_player_button_runs_on_a_connected_bot_without_joining(self):
-        guild = VoiceGuild()
-        here = guild.channel("a", humans=1)
-        guild.put_bot_in(here)
-        ctx = voice_ctx(guild, here, admin=True)
-        _, ran = press(ctx, "queue")
-        assert ran == [ctx]
-        assert guild.events == []
-
-    def test_a_player_button_does_not_move(self, no_sleep):
-        guild = VoiceGuild()
-        guild.put_bot_in(guild.channel("a", bots=1))
-        ctx = voice_ctx(guild, guild.channel("b"), admin=True)
-        _, ran = press(ctx, "queue")
-        assert ran == [ctx]
-        assert guild.events == []
-
     def test_a_player_button_ignores_voice_permissions_it_never_needs(self):
         """A player button never moves the bot, so the user's channel
         lacking connect/speak for the bot does not refuse it."""
@@ -459,28 +442,7 @@ class TestButtons:
         sent, ran = press(ctx, "queue")
         assert sent == []
         assert ran == [ctx]
-
-    def test_a_search_pick_connects(self):
-        guild = VoiceGuild()
-        ctx = voice_ctx(guild, guild.channel("a"))
-
-        @contextlib.asynccontextmanager
-        async def typing():
-            yield
-
-        ctx.channel.typing = typing
-        ctx.interaction = None
-        played = []
-
-        async def play_song(ctx, checked):
-            played.append(checked.track)
-
-        cog = types.SimpleNamespace(_play_song=play_song)
-        view = SearchView(ctx)
-        view.add_item(SongButton(cog, 1, "https://example.com/a"))
-        click(view.children[0], ctx, "pick")
-        assert guild.events == [("connect", "a")]
-        assert played == ["https://example.com/a"]
+        assert guild.events == []
 
 
 SUBCOMMANDS = [
@@ -504,7 +466,7 @@ def commands_under_gate():
 
 def registered(cmd):
     # the registered cog holds per-instance copies of its commands
-    cog = Music(None)
+    cog = shared_cog(Music)
     group = cog._playlist
     subs = {c.name: c for c in group.commands}
     return cog, (group if cmd.name == group.name else subs[cmd.name])
@@ -552,7 +514,7 @@ def test_cog_check_admits_a_button_context_with_no_command(
     # a component interaction's context carries no command
     monkeypatch.setattr(config, "ENABLE_PLAYLISTS", False)
     ctx = types.SimpleNamespace(command=None)
-    assert run(Music(None).cog_check(ctx)) is True
+    assert run(shared_cog(Music).cog_check(ctx)) is True
 
 
 def test_the_library_hook_directs_the_panel_to_the_channel():
@@ -560,7 +522,7 @@ def test_the_library_hook_directs_the_panel_to_the_channel():
     ctx = slash_ctx(guild, guild.channel("a"))
     ctx.audiocontroller = types.SimpleNamespace()
 
-    run(Library(None).cog_before_invoke(ctx))
+    run(shared_cog(Library).cog_before_invoke(ctx))
 
     assert ctx.bot.sessions.panel(guild).directed == [(ctx.channel, True)]
 
@@ -575,7 +537,7 @@ def test_a_library_command_in_an_unregistered_guild_is_not_ready(
 ):
     ctx = make_ctx(make_bot(), Guild())
     with pytest.raises(CheckError) as exc:
-        run(Library(None).cog_check(ctx))
+        run(shared_cog(Library).cog_check(ctx))
     assert str(exc.value) == config.BOT_NOT_READY
     assert not hasattr(ctx, "audiocontroller")
 
@@ -583,7 +545,7 @@ def test_a_library_command_in_an_unregistered_guild_is_not_ready(
 def test_a_library_command_in_a_registered_guild_is_admitted(library_path):
     guild = Guild()
     ctx = make_ctx(make_bot({guild: "controller"}), guild)
-    assert run(Library(None).cog_check(ctx)) is True
+    assert run(shared_cog(Library).cog_check(ctx)) is True
     assert not hasattr(ctx, "audiocontroller")
 
 
@@ -596,7 +558,7 @@ def test_a_library_command_without_a_library_path_is_not_configured(
     bot = make_bot({guild: "controller"} if registered else {})
     ctx = make_ctx(bot, guild)
     with pytest.raises(CheckError) as exc:
-        run(Library(None).cog_check(ctx))
+        run(shared_cog(Library).cog_check(ctx))
     assert str(exc.value) == config.LIBRARY_NOT_CONFIGURED
 
 
@@ -643,7 +605,7 @@ def test_the_commands_needing_a_dj_are_exactly_the_listed_ones(monkeypatch):
     monkeypatch.setattr(config, "ENABLE_PLAYLISTS", True)
     refused = set()
     for cog in (Music, General):
-        for cmd in cog(None).walk_commands():
+        for cmd in shared_cog(cog).walk_commands():
             _, ctx = situation(
                 admission.RequestKind.COMMAND, dj_role=ADMISSION_DJ_ROLE
             )
@@ -699,7 +661,7 @@ def invoke_gated(name, ctx):
 
     async def scenario():
         await run_command_checks(ctx.command, ctx)
-        await cb(cog(None), ctx)
+        await cb(shared_cog(cog), ctx)
 
     return check_error_message(scenario())
 

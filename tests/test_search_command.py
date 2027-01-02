@@ -7,7 +7,7 @@ from config import config
 from musicbot.commands import music
 from musicbot.commands.music import Music
 from musicbot.loader import SongError
-from discord_fakes import RecordingCtx
+from discord_fakes import RecordingCtx, shared_cog
 from helpers import plain_song, run
 
 
@@ -20,7 +20,7 @@ def test_a_search_error_propagates_and_nothing_is_sent(monkeypatch):
     monkeypatch.setattr(music, "search_youtube", search_youtube)
     ctx = RecordingCtx()
     with pytest.raises(SongError) as info:
-        run(Music._search.callback(Music(None), ctx, query="q"))
+        run(Music._search.callback(shared_cog(Music), ctx, query="q"))
     assert info.value.args[0] == message
     assert ctx.sent == []
 
@@ -39,7 +39,7 @@ def test_search_offers_the_loaders_songs_as_its_picks(monkeypatch):
             return "message"
 
     ctx = KwargCtx()
-    run(Music._search.callback(Music(None), ctx, query="q"))
+    run(Music._search.callback(shared_cog(Music), ctx, query="q"))
     sent = ctx.sent[-1]
     assert len(sent["view"].children) == 2
     values = " ".join(f.value for f in sent["embed"].fields)

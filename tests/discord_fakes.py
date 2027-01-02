@@ -5,6 +5,7 @@ copy.
 """
 
 import asyncio
+import functools
 import inspect
 import types
 from concurrent.futures import ThreadPoolExecutor
@@ -408,11 +409,21 @@ def situation(
     return guild, ctx
 
 
+@functools.lru_cache(maxsize=None)
+def shared_cog(cls):
+    """The one cog of class `cls` built over no bot, the same on every
+    call in the test process. A test that changes a cog or one of its
+    commands builds its own cog. The one exception is binding a command
+    to the shared cog it came from (`command.cog = cog`), which writes
+    the same value every time."""
+    return cls(None)
+
+
 def command_of(cog, name):
     """A cog's command by its qualified name; `cog` is a cog class
-    (built over no bot) or a cog instance."""
+    (read from its shared cog) or a cog instance."""
     if isinstance(cog, type):
-        cog = cog(None)
+        cog = shared_cog(cog)
     return {c.qualified_name: c for c in cog.walk_commands()}[name]
 
 

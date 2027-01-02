@@ -15,6 +15,7 @@ from musicbot.commands import music
 from musicbot.commands.music import Music
 from musicbot.song import LoadResult
 from controller_helpers import command_ctx, shown_playlist_pages
+from discord_fakes import shared_cog
 from helpers import imported_names, plain_song, run
 
 
@@ -32,7 +33,7 @@ def _run_playlist_command(monkeypatch, command, function, error, *args):
     monkeypatch.setattr(music.loader, "load_song", load_song)
     monkeypatch.setattr(playlists, function, _fail_with(error))
     ctx, sent = command_ctx()
-    run(command.callback(Music(None), ctx, *args))
+    run(command.callback(shared_cog(Music), ctx, *args))
     return sent
 
 
@@ -105,7 +106,7 @@ def test_save_that_fails_replies_with_the_reason(monkeypatch, error, reply):
     controller = types.SimpleNamespace(queued_songs=lambda: (plain_song(),))
     ctx, sent = command_ctx(controller)
 
-    run(Music._playlist_save.callback(Music(None), ctx, "p"))
+    run(Music._playlist_save.callback(shared_cog(Music), ctx, "p"))
 
     assert sent == [reply]
 
