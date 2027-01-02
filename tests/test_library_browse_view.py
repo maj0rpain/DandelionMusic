@@ -44,6 +44,7 @@ from discord_fakes import (
     admission_settings,
     http_error,
     make_bot,
+    shared_cog,
 )
 from helpers import attribute_names, imported_names, run, utf16_units
 from library_fakes import external_stats, library_song
@@ -1307,7 +1308,7 @@ def test_first_message_is_drawn_from_one_frame(monkeypatch):
 
     run(
         library_commands.Library._library_browse.callback(
-            library_commands.Library(None), ctx
+            shared_cog(library_commands.Library), ctx
         )
     )
 

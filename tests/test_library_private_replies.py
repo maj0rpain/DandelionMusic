@@ -8,7 +8,7 @@ import discord
 
 from config import config
 from musicbot.commands import library as lc
-from discord_fakes import RecordingCtx, command_of
+from discord_fakes import RecordingCtx, command_of, shared_cog
 from helpers import run
 
 
@@ -45,7 +45,11 @@ def _search(monkeypatch, ctx, results):
         return results
 
     monkeypatch.setattr(lc.library, "search_async", search_async)
-    run(lc.Library._library_search.callback(lc.Library(None), ctx, query="q"))
+    run(
+        lc.Library._library_search.callback(
+            shared_cog(lc.Library), ctx, query="q"
+        )
+    )
 
 
 def test_no_results_reply_is_private_and_mention_free(monkeypatch):
@@ -100,14 +104,14 @@ def test_browse_view_is_private_only_for_slash(monkeypatch):
             lambda ctx, index, view=view: (view, "f"),
         )
         ctx, sent = make_ctx(slash)
-        run(lc.Library._library_browse.callback(lc.Library(None), ctx))
+        run(lc.Library._library_browse.callback(shared_cog(lc.Library), ctx))
         (kw,) = sent
         assert ("ephemeral" in kw) is slash
         assert view.message == "sent"
 
 
 def test_bare_library_reply_names_the_non_hidden_subcommands():
-    cog = lc.Library(None)
+    cog = shared_cog(lc.Library)
     group = command_of(cog, "library")
     ctx = RecordingCtx()
     ctx.command = group
