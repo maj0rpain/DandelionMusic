@@ -766,8 +766,6 @@ def test_max_song_preload_is_clamped_to_0_through_25(
 
 def test_config_no_longer_writes_anything():
     """Config is read-only now. save() and the .env writer are gone."""
-    from config import config
-
     for gone in ("save", "_update_env_files", "_replace_env_var"):
         assert not hasattr(config, gone), f"{gone} is still there"
 
