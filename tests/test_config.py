@@ -75,6 +75,10 @@ class TestGetEnvVar:
         ("weird+driver://h/d", ("weird+driver://h/d", "driver")),
         ("postgresql://h/d", ("postgresql+asyncpg://h/d", "asyncpg")),
         ("postgres+asyncpg://h/d", ("postgresql+asyncpg://h/d", "asyncpg")),
+        (
+            "postgres+asyncpg://asyncpg:asyncpg@h/db",
+            ("postgresql+asyncpg://asyncpg:asyncpg@h/db", "asyncpg"),
+        ),
         ("mysql+aiomysql://h/d", ("mysql+aiomysql://h/d", "aiomysql")),
     ],
 )
@@ -111,15 +115,6 @@ def test_config_normalises_a_postgresql_url(config_factory):
     )
     assert config.DATABASE == "postgresql+asyncpg://u:p@h/db"
     assert config.DATABASE_LIBRARY_NAME == "asyncpg"
-
-
-def test_config_keeps_the_rest_of_the_url_when_naming_the_driver(
-    config_factory,
-):
-    config = config_factory(
-        SECRETS_ENV + "DATABASE_URL=postgres+asyncpg://asyncpg:asyncpg@h/db\n"
-    )
-    assert config.DATABASE == "postgresql+asyncpg://asyncpg:asyncpg@h/db"
 
 
 def test_config_rejects_a_driver_that_is_not_a_valid_requirement(
