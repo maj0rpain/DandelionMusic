@@ -2,7 +2,6 @@
 nothing points to upstream or lets a cookies file be committed."""
 
 import re
-import subprocess
 
 from musicbot.bot import _help as help_command
 from musicbot.commands.developer import Developer
@@ -12,7 +11,7 @@ from musicbot.commands.music import Music
 from musicbot.setting_descriptors import SettingsEmbed
 
 from discord_fakes import shared_cog
-from helpers import COOKIES_HEADING, REPO_ROOT
+from helpers import COOKIES_HEADING, REPO_ROOT, run_process
 
 README = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
 UPSTREAM = "solaluset/DandelionMusic"
@@ -124,12 +123,10 @@ def test_no_upstream_links():
 def test_git_ignores_a_new_cookies_file_but_not_the_placeholder():
     new_file = "config/cookies/my-cookies.txt"
     placeholder = "config/cookies/cookies.txt"
-    result = subprocess.run(
+    result = run_process(
         ["git", "check-ignore", "--no-index", new_file, placeholder],
         cwd=REPO_ROOT,
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.PIPE,
-        text=True,
+        timeout=60,
     )
     assert result.stdout.splitlines() == [new_file]
 
