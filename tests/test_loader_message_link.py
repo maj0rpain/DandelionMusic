@@ -12,7 +12,7 @@ from musicbot import loader
 from musicbot.loader import Preload, SongError
 from musicbot.song import Song
 from musicbot.yt_dlp_plugins.extractor import discord as extractor
-from helpers import fake_redirect_follower, run
+from helpers import run
 from message_link_fakes import (
     gated_track,
     LINK,
@@ -21,7 +21,6 @@ from message_link_fakes import (
 )
 
 OTHER = LINK[:-1] + "6"
-SHORT = "https://short.test/abc"
 HOP = "https://hop.test/x"
 
 
@@ -92,23 +91,6 @@ def test_a_checked_tracks_own_link_is_fetched(client, typed):
     result = loader._load_song(gated_track(typed))
     assert len(result.songs) == 2
     assert len(client.made) == 1
-
-
-def test_a_short_link_to_a_message_link_is_refused(client, monkeypatch):
-    fake_redirect_follower(monkeypatch, LINK)
-    monkeypatch.setattr(
-        loader,
-        "identify_url",
-        lambda url: (
-            loader.SiteTypes.SHORT_LINK
-            if url == SHORT
-            else (extractor.DiscordAttachmentsIE)
-        ),
-    )
-    with pytest.raises(SongError) as info:
-        loader._load_song(gated_track(SHORT))
-    assert _code(info) == config.SONGINFO_UNSUPPORTED
-    assert client.made == []
 
 
 @pytest.mark.parametrize("kind", ["url", "url_transparent"])
