@@ -8,10 +8,10 @@ import pytest
 from config import config
 
 from musicbot import song as song_module
-from musicbot.linkutils import SiteTypes
 from musicbot.playlists import PlaylistRef, SavedEntry
 from musicbot.settings import SavedPlaylist
 from musicbot.song import LoadResult, Song
+from musicbot.urltext import SiteTypes
 
 from helpers import imported_names
 
