@@ -8,8 +8,10 @@ import weakref
 import discord
 import pytest
 import sqlalchemy as sa
+from discord.ext import commands
 
 from musicbot import settings
+from musicbot.commands.library import Library
 
 from controller_seam import FakeSource, PlaybackVoiceClient
 from db_seam import (
@@ -18,6 +20,7 @@ from db_seam import (
     seed_whitelist,
     with_db,
 )
+from discord_fakes import command_of, shared_cog
 from helpers import (
     assert_logged_with_traceback,
     RedirectFollower,
@@ -235,6 +238,35 @@ def test_redirect_follower_raises_key_error_for_a_url_absent_from_a_proxy():
     follower = RedirectFollower(types.MappingProxyType({"a": "A!"}))
     with pytest.raises(KeyError):
         run(follower("b"))
+
+
+class OneCommandCog(commands.Cog):
+    def __init__(self, bot):
+        self.bot = bot
+
+    @commands.command()
+    async def ping(self, ctx):
+        pass
+
+
+def test_shared_cog_gives_one_cog_per_class_over_no_bot():
+    cog = shared_cog(Library)
+    assert isinstance(cog, Library)
+    assert cog.bot is None
+    assert shared_cog(Library) is cog
+    assert isinstance(shared_cog(OneCommandCog), OneCommandCog)
+
+
+def test_command_of_a_class_reads_the_shared_cog():
+    command = command_of(Library, "library browse")
+    assert command in shared_cog(Library).walk_commands()
+
+
+def test_command_of_an_instance_reads_that_instance():
+    own = OneCommandCog(None)
+    command = command_of(own, "ping")
+    assert command is own.ping
+    assert command is not command_of(OneCommandCog, "ping")
 
 
 def test_utf16_units_counts_an_emoji_outside_the_basic_plane_twice():

@@ -6,7 +6,7 @@ import types
 import pytest
 
 from musicbot.commands.music import Music
-from discord_fakes import RecordingCtx
+from discord_fakes import RecordingCtx, shared_cog
 from helpers import run
 
 COMMANDS = [("_play", False), ("_play_next", True)]
@@ -21,7 +21,7 @@ def run_command(name, ctx, monkeypatch, **kwargs):
 
     monkeypatch.setattr(Music, "_play_song", play_song)
     command = getattr(Music, name)
-    run(command.callback(Music(None), ctx, **kwargs))
+    run(command.callback(shared_cog(Music), ctx, **kwargs))
     return reached
 
 

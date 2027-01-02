@@ -21,6 +21,7 @@ from controller_helpers import (
     _songs,
     command_ctx,
 )
+from discord_fakes import shared_cog
 from helpers import plain_song, run
 
 
@@ -32,7 +33,7 @@ def test_truncated_playlist_reply_holds_numbers_and_reason_text():
         )
     )
 
-    run(Music(None)._play_song(ctx, CheckedTrack("t")))
+    run(shared_cog(Music)._play_song(ctx, CheckedTrack("t")))
 
     assert sent == [cut.notice(30)]
 
@@ -42,7 +43,7 @@ def test_untruncated_playlist_reply_is_queued_playlist():
         ProcessController(EnqueueOutcome(OutcomeKind.PLAYLIST, count=30))
     )
 
-    run(Music(None)._play_song(ctx, CheckedTrack("t")))
+    run(shared_cog(Music)._play_song(ctx, CheckedTrack("t")))
 
     assert sent == [config.SONGINFO_PLAYLIST_QUEUED]
 
@@ -106,7 +107,7 @@ def _add(monkeypatch, loaded, add_songs):
     monkeypatch.setattr(music.loader, "load_song", load_song)
     monkeypatch.setattr(playlists, "add_songs", add_songs)
     ctx, sent = command_ctx()
-    run(Music._playlist_add_song.callback(Music(None), ctx, "p", "t"))
+    run(Music._playlist_add_song.callback(shared_cog(Music), ctx, "p", "t"))
     return sent
 
 
