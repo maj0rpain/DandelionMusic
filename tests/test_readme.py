@@ -101,6 +101,11 @@ def _bot_restart_policy():
     return yaml.safe_load(compose)["services"]["doybot"].get("restart")
 
 
+def _history_section():
+    start = README.index("```\nd!history\n```")
+    return README[start : README.index("\n#", start)]
+
+
 def test_every_command_and_alias_is_documented():
     missing = []
     groups = _group_subcommands()
@@ -165,6 +170,12 @@ def test_shutdown_entry_quotes_the_compose_restart_policy():
         "when the policy changes"
     )
     assert "`docker compose stop`" in entry
+
+
+def test_history_section_names_the_setting_that_caps_the_list():
+    section = _history_section()
+    assert "MAX_TRACKNAME_HISTORY_LENGTH" in section
+    assert "MAX_HISTORY_LENGTH" not in section
 
 
 def test_readme_has_a_custom_cookies_heading():
