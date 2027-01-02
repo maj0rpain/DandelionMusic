@@ -10,8 +10,8 @@ from yt_dlp import YoutubeDL
 from yt_dlp.extractor.common import InfoExtractor
 
 from musicbot import loader
-from musicbot.linkutils import SiteTypes
 from musicbot.song import Song
+from musicbot.urltext import SiteTypes
 from helpers import run
 
 PAGE = "https://dlinfo.test/video"

@@ -7,8 +7,8 @@ import discord
 
 from config import config
 from musicbot.duration import whole_seconds
-from musicbot.linkutils import SiteTypes
 from musicbot.truncation import Truncation
+from musicbot.urltext import SiteTypes
 
 if TYPE_CHECKING:
     # type-only: song -> playlists -> settings -> utils -> song is an

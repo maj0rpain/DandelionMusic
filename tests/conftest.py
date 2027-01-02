@@ -198,7 +198,8 @@ class StubbedSleep:
 
 @pytest.fixture
 def no_sleep(monkeypatch):
-    """A move waits a second before returning; time is a boundary.
+    """A move waits a second before returning, and the bot's removal
+    from voice waits for a reconnect; time is a boundary.
     Returns a `StubbedSleep`: `count` stubbed sleeps, and an optional
     `hook` called on each."""
     stub = StubbedSleep()
