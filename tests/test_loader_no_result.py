@@ -1,6 +1,7 @@
 """The loader's no-result failures: the sync search raising SONGINFO_ERROR
 or SEARCH_NO_RESULTS, and which message _load_song gives when a search, a
-link, a Spotify track or a playlist yields nothing."""
+link, a Spotify track or a playlist yields nothing. Also which extractor
+the search calls pass to extract_info, which requires one."""
 
 import pytest
 
@@ -12,7 +13,15 @@ from helpers import run
 
 
 def _fake_extraction(monkeypatch, extracted):
-    monkeypatch.setattr(loader, "extract_info", lambda *a, **k: extracted)
+    """Make every extraction return extracted; returns the calls' arguments."""
+    calls = []
+
+    def extract_info(*args):
+        calls.append(args)
+        return extracted
+
+    monkeypatch.setattr(loader, "extract_info", extract_info)
+    return calls
 
 
 def _raised(call, *args):
@@ -74,6 +83,42 @@ def test_unknown_host_is_unsupported(monkeypatch):
     )
 
 
+def _recorded_extractions(monkeypatch):
+    """Fakes extract_info to find one song; the list of what it was asked
+    to extract."""
+    extracted = []
+
+    def extract_info(url, ie=None):
+        extracted.append(url)
+        hit = {"url": "https://yt/x", "title": "T"}
+        return {"entries": [hit]} if url.startswith("ytsearch") else hit
+
+    monkeypatch.setattr(loader, "extract_info", extract_info)
+    return extracted
+
+
+@pytest.mark.parametrize(
+    "track",
+    [
+        "view-source:http://127.0.0.1:4416/anything",
+        "rtmp://example.invalid/live/x",
+    ],
+)
+def test_a_url_in_another_scheme_is_unsupported_and_never_extracted(
+    monkeypatch, track
+):
+    extracted = _recorded_extractions(monkeypatch)
+    assert _raised(loader._load_song, track) == config.SONGINFO_UNSUPPORTED
+    assert extracted == []
+
+
+def test_an_extractors_key_with_a_host_is_searched_as_text(monkeypatch):
+    extracted = _recorded_extractions(monkeypatch)
+    track = "peertube:127.0.0.1:d8943b2d-8280-497b-85ec-bc282ec2afdc"
+    assert loader._load_song(track).songs[0].title == "T"
+    assert extracted == [f"ytsearch1:{track}", "https://yt/x"]
+
+
 def test_playlist_with_no_entries_is_songinfo_error(monkeypatch):
     monkeypatch.setattr(loader, "identify_url", lambda t: SiteTypes.YT_DLP)
     assert _no_result_load(monkeypatch, "https://x.invalid/pl") == (
@@ -119,3 +164,28 @@ def test_search_youtube_returns_songs(monkeypatch):
         ("https://yt/b", "B"),
     ]
     assert all(s.host is SiteTypes.YT_DLP for s in songs)
+
+
+def test_search_passes_the_youtube_search_extractor(monkeypatch):
+    calls = _fake_extraction(monkeypatch, {"entries": [{"url": "a"}]})
+    loader._search_youtube("some title", 3)
+    assert calls == [("ytsearch3:some title", linkutils.YT_SEARCH_IE)]
+
+
+def test_search_hit_is_extracted_with_the_youtube_extractor(monkeypatch):
+    hit = {"url": "https://yt/x"}
+    monkeypatch.setattr(loader, "_search_youtube", lambda query: [hit])
+    calls = _fake_extraction(monkeypatch, {"title": "T"})
+    assert loader._search_track("some title") == {"title": "T"}
+    assert calls == [("https://yt/x", linkutils.YT_IE)]
+
+
+def test_extraction_without_an_extractor_is_a_type_error():
+    with pytest.raises(TypeError):
+        loader.extract_info("https://www.youtube.com/watch?v=dQw4w9WgXcQ")
+
+
+def test_empty_search_title_is_songinfo_error(monkeypatch):
+    # offline: yt-dlp finds no suitable extractor before any request
+    monkeypatch.setattr(loader, "_downloader", loader._new_downloader())
+    assert _raised(loader._search_youtube, "") == config.SONGINFO_ERROR
