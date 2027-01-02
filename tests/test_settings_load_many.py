@@ -7,7 +7,6 @@ import pytest
 from sqlalchemy.exc import IntegrityError
 
 from musicbot.setting_descriptors import load_many
-from musicbot.settings import GuildSettings
 from db_seam import FailingSessionFactory, seed_settings, with_db
 
 
