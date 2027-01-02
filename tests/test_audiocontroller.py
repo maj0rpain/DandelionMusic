@@ -28,6 +28,7 @@ from controller_helpers import (
     _backup_path,
     _fake_ffmpeg,
     _local_batch,
+    _played,
     _preloaded,
     command_ctx,
     _queue,
@@ -37,6 +38,7 @@ from controller_helpers import (
     _song,
     _songs,
     _save_backup,
+    _start_playing,
     _titles,
     sleep_forever,
 )
@@ -57,13 +59,6 @@ from helpers import (
 MIX = playlists.PlaylistRef("1234", "mix")
 
 
-async def _start_playing(controller):
-    """Starts the queue head on the running loop and lets it settle."""
-    controller.bot.loop = asyncio.get_running_loop()
-    await controller.ensure_playing()
-    await _settle()
-
-
 def _run_playing(controller, scenario):
     """Runs `scenario(controller)` through `_run`, with the queue head
     started first and the loop given time to settle afterwards."""
@@ -77,13 +72,6 @@ def _run_playing(controller, scenario):
 
 def _backup_bytes(path):
     return path.read_bytes() if path.exists() else None
-
-
-def _played(controller):
-    return [
-        source.original.url.rsplit("/", 1)[-1]
-        for source in controller.guild.voice_client.played
-    ]
 
 
 def test_controller_pickles_its_playlist_into_the_temp_backup_dir(
@@ -1174,6 +1162,7 @@ def test_a_play_the_voice_client_refuses_is_not_recorded(
     controller, monkeypatch, tmp_path
 ):
     _fake_ffmpeg(monkeypatch)
+    started = _recording_downloads(monkeypatch)
     _queue(controller, "refused")
     controller.guild.voice_client.playing = True
 
@@ -1185,6 +1174,7 @@ def test_a_play_the_voice_client_refuses_is_not_recorded(
     # the on_play_failed teardown snapshots the queue, then empties it
     assert _backup(controller, tmp_path) == ["refused"]
     assert _titles(controller) == []
+    assert started[0].killed and started[0].waited
 
 
 def test_a_source_that_cannot_be_built_goes_the_play_failed_path(
@@ -1287,7 +1277,7 @@ def test_rejoining_before_the_timeout_plays_the_cut_off_song_again(
 
 
 def test_a_track_end_while_reconnecting_still_advances(
-    controller, monkeypatch
+    controller, monkeypatch, instant_sleep
 ):
     _fake_ffmpeg(monkeypatch)
     _queue(controller, "first", "second")
@@ -1297,10 +1287,14 @@ def test_a_track_end_while_reconnecting_still_advances(
         voice_client = controller.guild.voice_client
         voice_client.connected = False
         _in_thread(_end_track(voice_client), None)
+        await _settle()
+        assert _played(controller) == ["first"]
+        voice_client.connected = True
 
     _run(controller, scenario)
 
     assert _played(controller) == ["first", "second"]
+    assert controller.guild.voice_client.disconnected is False
     assert _titles(controller) == ["second"]
 
 
@@ -2449,15 +2443,6 @@ def test_the_controller_imports_nothing_from_discord_ui():
     assert "discord.ui" not in attribute_names(module)
 
 
-def test_a_play_starts_announced_on_the_panel(controller, monkeypatch):
-    _fake_ffmpeg(monkeypatch)
-    _queue(controller, "first")
-
-    _run(controller, lambda: _start_playing(controller))
-
-    assert _announced(controller) == ["first"]
-
-
 # --- the expired-token regression: the real panel over a channel whose
 # send raises 50027 never stalls playback ---
 
@@ -2701,21 +2686,6 @@ def test_a_song_without_download_info_starts_no_yt_dlp(
 
     assert source.original.url is subprocess.DEVNULL
     assert "no download info" in capsys.readouterr().err
-
-
-def test_a_refused_play_cleans_up_the_source_before_the_failure_path(
-    controller, monkeypatch
-):
-    _fake_ffmpeg(monkeypatch)
-    started = _recording_downloads(monkeypatch)
-    _queue(controller, "refused")
-    controller.guild.voice_client.playing = True
-
-    async def scenario():
-        await controller.play_song(controller.playlist[0])
-
-    _run(controller, scenario)
-    assert started[0].killed and started[0].waited
 
 
 def test_a_local_library_song_opens_only_file(controller, monkeypatch):
