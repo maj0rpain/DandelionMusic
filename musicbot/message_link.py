@@ -10,7 +10,8 @@ level (only `SongError` is imported inside the check).
 
 import re
 from dataclasses import dataclass, field
-from typing import Optional
+from typing import NamedTuple, Optional
+from urllib.parse import urlparse
 
 import discord
 
@@ -23,6 +24,26 @@ MESSAGE_LINK_PATTERN = (
 )
 
 _message_link = re.compile(MESSAGE_LINK_PATTERN)
+
+# what an attachment link's fragment starts with, before the id
+_ATTACHMENT_FRAGMENT = "attachment="
+
+
+class NamedMessage(NamedTuple):
+    """The one message a message link names, by its ids as written. Two
+    links name the same message when these are equal."""
+
+    guild_id: str
+    channel_id: str
+    message_id: str
+
+    def attachment_link(self, attachment_id: str) -> str:
+        """The attachment link of one attachment of this message."""
+        return (
+            f"https://discord.com/channels/{self.guild_id}"
+            f"/{self.channel_id}/{self.message_id}"
+            f"#{_ATTACHMENT_FRAGMENT}{attachment_id}"
+        )
 
 
 @dataclass(frozen=True)
@@ -55,6 +76,22 @@ def is_message_link(track: str) -> bool:
     """The one "is this a message link" rule: whether `track`, once
     normalized, is a Discord message URL."""
     return _match(track)[1] is not None
+
+
+def named_message(track: str) -> Optional[NamedMessage]:
+    """The message `track` names, whichever Discord host it is on, or
+    `None` when it is not a message link."""
+    match = _match(track)[1]
+    return None if match is None else NamedMessage(**match.groupdict())
+
+
+def named_attachment(link: str) -> Optional[str]:
+    """The id of the attachment a message link names when it is an
+    attachment link (empty when the id is left out), else `None`."""
+    fragment = urlparse(normalize_track(link)).fragment
+    if not fragment.startswith(_ATTACHMENT_FRAGMENT):
+        return None
+    return fragment.removeprefix(_ATTACHMENT_FRAGMENT)
 
 
 async def check_message_link(track: str, guild, user) -> CheckedTrack:

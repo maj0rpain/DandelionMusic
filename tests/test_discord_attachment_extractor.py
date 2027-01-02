@@ -41,23 +41,52 @@ def test_two_extractions_log_in_once_and_fetch_by_ids(exit_handlers):
     assert client.fetches == [(22, 333), (22, 333)]
 
 
-def test_result_is_playlist_of_attachments(exit_handlers):
-    assert extract() == {
+def _reference(attachment_id, filename):
+    return {
+        "_type": "url",
+        "url": f"{URL}#attachment={attachment_id}",
+        "id": attachment_id,
+        "title": filename,
+        "uploader": "alice",
+    }
+
+
+@pytest.mark.parametrize("url", [URL, URL.replace("//", "//canary.")])
+def test_a_message_link_yields_a_reference_to_each_attachment_link(
+    exit_handlers, url
+):
+    assert extract(url=url) == {
         "_type": "playlist",
-        "entries": [
-            {
-                "id": "9",
-                "url": "https://cdn/a.mp3",
-                "title": "a.mp3",
-                "uploader": "alice",
-            },
-            {
-                "id": "10",
-                "url": "https://cdn/b.mp3",
-                "title": "b.mp3",
-                "uploader": "alice",
-            },
-        ],
+        "entries": [_reference("9", "a.mp3"), _reference("10", "b.mp3")],
+    }
+
+
+@pytest.mark.parametrize("host", ["//", "//canary."])
+def test_an_attachment_link_yields_its_one_attachment_as_a_track(
+    exit_handlers, host
+):
+    link = f"{URL}#attachment=10"
+    assert extract(url=link.replace("//", host)) == {
+        "id": "10",
+        "url": "https://cdn/b.mp3",
+        "webpage_url": link,
+        "title": "b.mp3",
+        "uploader": "alice",
+    }
+
+
+@pytest.mark.parametrize(
+    "attachment_id",
+    ["9", "11", "1", ""],
+    ids=["unplayable", "missing", "id-prefix", "no-id"],
+)
+def test_a_named_attachment_that_cannot_play_is_an_empty_playlist(
+    exit_handlers, attachment_id
+):
+    FakeHTTPClient.attachments = discord_attachments("cover.png", "b.mp3")
+    assert extract(url=f"{URL}#attachment={attachment_id}") == {
+        "_type": "playlist",
+        "entries": [],
     }
 
 

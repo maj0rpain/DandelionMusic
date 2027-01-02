@@ -14,6 +14,7 @@ from musicbot.song import LoadResult, Song
 from musicbot.urltext import SiteTypes
 
 from helpers import imported_names
+from message_link_fakes import LINK, admitted_pair, gated_track
 
 URL = "https://example.invalid/track"
 
@@ -66,6 +67,21 @@ def test_a_song_pickled_in_the_old_shape_loads_with_no_extraction_stamp():
     restored = pickle.loads(pickle.dumps(_old_shape_song()))
 
     assert restored.extracted_at is None
+
+
+def test_a_song_pickled_in_the_old_shape_loads_with_no_checked_track():
+    restored = pickle.loads(pickle.dumps(_old_shape_song()))
+
+    assert restored.checked_track is None
+
+
+def test_a_songs_checked_track_survives_a_pickle_round_trip():
+    song = Song(SiteTypes.YT_DLP, f"{LINK}#attachment=9")
+    song.checked_track = gated_track(LINK)
+
+    restored = pickle.loads(pickle.dumps(song))
+
+    assert admitted_pair(restored.checked_track) == (LINK, LINK)
 
 
 def test_update_copies_the_extraction_stamp_from_a_fresh_song():

@@ -12,11 +12,13 @@ from yt_dlp.extractor.common import InfoExtractor
 from config import config
 from musicbot import loader, playlists
 from musicbot.commands.music import Music
+from musicbot.linkutils import RefusedRedirect
 from musicbot.loader import Preload, SongError
 from musicbot.song import Song
+from musicbot.urltext import SiteTypes
 from musicbot.yt_dlp_plugins.extractor import discord as extractor
 from discord_fakes import RecordingCtx, command_of, shared_cog
-from helpers import run
+from helpers import fake_redirect_follower, run
 from message_link_fakes import (
     discord_attachments,
     gated_track,
@@ -201,20 +203,194 @@ def test_preload_of_an_expired_message_link_page_fails_without_a_fetch(
     assert client.made == []
 
 
-def test_playlist_add_song_saves_nothing_for_a_message_with_nothing_playable(
-    client, monkeypatch
-):
+@pytest.fixture
+def pool_hop(monkeypatch):
+    """Replaces only the hop to the worker pool, so loads and preloads
+    run in this process with their results stamped."""
+
     async def run_sync(lane, f, *args):
         # the extractor drives the worker's own loop, which cannot run
         # inside the test's running one
         return await asyncio.to_thread(f, *args)
 
+    monkeypatch.setattr(loader, "_run_sync", run_sync)
+
+
+SIGNED = "https://cdn.discordapp.com/attachments/77/10/b.mp3"
+EXPIRED_STREAM = f"{SIGNED}?ex=65000000&is=1&hm=old"
+# signed until 2100
+RENEWED_STREAM = f"{SIGNED}?ex=f4865700&is=2&hm=new"
+STREAM = "https://cdn/final"
+PAGE = f"{LINK}#attachment=10"
+
+
+@pytest.fixture
+def follower(monkeypatch):
+    return fake_redirect_follower(monkeypatch, STREAM)
+
+
+def _load(track):
+    """The songs a request for `track` loads."""
+    return run(loader.load_song(track)).songs
+
+
+def _load_error(track):
+    with pytest.raises(SongError) as info:
+        _load(track)
+    return _code(info)
+
+
+def _assert_streams_b_mp3(song, stream, checked):
+    """`song` is the second default attachment, loaded to play."""
+    assert song.host is SiteTypes.CUSTOM
+    assert not song.piped
+    assert song.download_info is None
+    assert (song.url, song.webpage_url) == (stream, PAGE)
+    assert (song.title, song.uploader) == ("b.mp3", "alice")
+    assert song.checked_track == checked
+
+
+def _queued():
+    """The song of the second default attachment, as a message link
+    queues it, and the checked track that queued it."""
+    checked = gated_track(LINK)
+    return _load(checked)[1], checked
+
+
+def test_a_message_links_songs_are_known_by_their_attachment_links(
+    client, pool_hop
+):
+    checked = gated_track(LINK)
+    songs = _load(checked)
+    assert [(s.webpage_url, s.title, s.uploader) for s in songs] == [
+        (f"{LINK}#attachment=9", "a.mp3", "alice"),
+        (f"{LINK}#attachment=10", "b.mp3", "alice"),
+    ]
+    assert [s.url for s in songs] == [None, None]
+    assert [s.checked_track for s in songs] == [checked, checked]
+
+
+@pytest.mark.parametrize("typed", [PAGE, PAGE.replace("//", "//canary.")])
+def test_a_requested_attachment_link_loads_its_one_song(
+    client, pool_hop, follower, typed
+):
+    checked = gated_track(typed)
+    (song,) = _load(checked)
+    _assert_streams_b_mp3(song, STREAM, checked)
+    assert follower.calls == ["https://cdn/b.mp3"]
+
+
+@pytest.mark.parametrize("extension", config.SUPPORTED_EXTENSIONS)
+def test_an_attachment_link_loads_in_every_supported_format(
+    client, pool_hop, follower, extension
+):
+    FakeHTTPClient.attachments = discord_attachments(f"a{extension}")
+    (song,) = _load(gated_track(f"{LINK}#attachment=9"))
+    assert (song.url, song.title) == (STREAM, f"a{extension}")
+
+
+@pytest.mark.parametrize(
+    "attachment_id", ["9", "11"], ids=["unplayable", "missing"]
+)
+def test_a_requested_attachment_that_cannot_play_is_unsupported(
+    client, pool_hop, follower, attachment_id
+):
+    FakeHTTPClient.attachments = discord_attachments("cover.png", "b.mp3")
+    track = gated_track(f"{LINK}#attachment={attachment_id}")
+    assert _load_error(track) == config.SONGINFO_UNSUPPORTED
+    assert len(client.made) == 1
+
+
+def test_a_signed_url_the_follower_refuses_is_a_songinfo_error(
+    client, pool_hop, follower
+):
+    follower.result = RefusedRedirect("no")
+    assert _load_error(gated_track(PAGE)) == config.SONGINFO_ERROR
+
+
+def test_a_requested_attachment_whose_message_cannot_be_fetched_is_an_error(
+    client, pool_hop, follower
+):
+    FakeHTTPClient.fetch_error = RuntimeError("gone")
+    assert _load_error(gated_track(PAGE)) == config.SONGINFO_ERROR
+
+
+def test_a_song_loaded_with_no_admitted_link_keeps_no_checked_track(
+    client, pool_hop, follower, monkeypatch
+):
+    monkeypatch.setattr(loader, "identify_url", lambda u: SiteTypes.CUSTOM)
+    (song,) = _load(gated_track("https://public.example/a.mp3"))
+    assert song.checked_track is None
+
+
+def test_preload_streams_a_queued_attachment_with_one_fetch(
+    client, pool_hop, follower
+):
+    song, checked = _queued()
+    assert song.host is SiteTypes.YT_DLP
+    fetched = len(client.made)
+    assert run(loader.preload(song)) is Preload.EXTRACTED
+    _assert_streams_b_mp3(song, STREAM, checked)
+    assert len(client.made) == fetched + 1
+
+
+def test_preload_renews_a_stream_whose_signature_expired(
+    client, pool_hop, follower
+):
+    follower.result = {
+        EXPIRED_STREAM: EXPIRED_STREAM,
+        RENEWED_STREAM: RENEWED_STREAM,
+    }
+    checked = gated_track(PAGE)
+    attachment = {"id": "10", "filename": "b.mp3"}
+    FakeHTTPClient.attachments = [{**attachment, "url": EXPIRED_STREAM}]
+    (song,) = _load(checked)
+    assert song.url == EXPIRED_STREAM
+
+    FakeHTTPClient.attachments = [{**attachment, "url": RENEWED_STREAM}]
+    assert run(loader.preload(song)) is Preload.EXTRACTED
+    _assert_streams_b_mp3(song, RENEWED_STREAM, checked)
+    fetched = len(client.made)
+    assert run(loader.preload(song)) is Preload.CURRENT
+    assert len(client.made) == fetched
+
+
+@pytest.mark.parametrize(
+    "fault", ["missing", "unplayable", "unfetchable", "refused-stream"]
+)
+def test_preload_fails_for_an_attachment_that_can_no_longer_play(
+    client, pool_hop, follower, fault
+):
+    song, _ = _queued()
+    if fault == "missing":
+        FakeHTTPClient.attachments = discord_attachments("a.mp3")
+    elif fault == "unplayable":
+        FakeHTTPClient.attachments = discord_attachments("a.mp3", "b.png")
+    elif fault == "unfetchable":
+        FakeHTTPClient.fetch_error = RuntimeError("gone")
+    else:
+        follower.result = RefusedRedirect("no")
+    fetched = len(client.made)
+    assert run(loader.preload(song)) is Preload.FAILED
+    assert len(client.made) == fetched + 1
+
+
+def test_preload_of_an_attachment_with_no_checked_track_never_fetches(
+    client, pool_hop, follower
+):
+    song = Song(SiteTypes.YT_DLP, PAGE)
+    assert run(loader.preload(song)) is Preload.FAILED
+    assert client.made == []
+
+
+def test_playlist_add_song_saves_nothing_for_a_message_with_nothing_playable(
+    client, pool_hop, monkeypatch
+):
     saves = []
 
     async def add_songs(*args):
         saves.append(args)
 
-    monkeypatch.setattr(loader, "_run_sync", run_sync)
     monkeypatch.setattr(playlists, "add_songs", add_songs)
     FakeHTTPClient.attachments = discord_attachments("cover.png")
     ctx = RecordingCtx(types.SimpleNamespace(DbSession=object()))

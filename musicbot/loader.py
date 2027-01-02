@@ -2,6 +2,7 @@ import sys
 import atexit
 import asyncio
 from contextlib import contextmanager
+from dataclasses import dataclass
 from enum import Enum, StrEnum
 from traceback import print_exc
 from datetime import datetime, timedelta, timezone
@@ -16,7 +17,7 @@ from yt_dlp.utils import DownloadError
 
 from config import config
 from musicbot import library
-from musicbot.message_link import CheckedTrack, is_message_link
+from musicbot.message_link import CheckedTrack, is_message_link, named_message
 from musicbot.audiotags import nice_title, read_tags
 from musicbot.song import LoadResult, Song
 from musicbot.utils import wrap_stdio
@@ -67,18 +68,23 @@ _downloader: Optional[YoutubeDL] = None
 # bot's process, _site_locks by extract_info() in the worker
 _preloading = {}
 _site_locks = {}
-# the one message link this worker may fetch, held only for the duration
+# the link of the one message this worker may fetch, held only for the duration
 # of one _load_song; admits_link() reads it
 _admitted_link: Optional[str] = None
 
 
 def admits_link(url: str) -> bool:
     """The one admitted-link rule: a message link may be fetched only if
-    it is the link admitted for the current load. True for anything that
-    is not a message link. Read by the load body's early check and by
-    the Discord-attachments extractor."""
-    url = normalize_track(url)
-    return not is_message_link(url) or url == _admitted_link
+    it names the same message as the link admitted for the current load,
+    whichever attachment it names and whichever Discord host it is on.
+    True for anything that is not a message link. Read by the load
+    body's early check and by the Discord-attachments extractor."""
+    message = named_message(url)
+    if message is None:
+        return True
+    return _admitted_link is not None and message == named_message(
+        _admitted_link
+    )
 
 
 def _new_downloader() -> YoutubeDL:
@@ -148,9 +154,9 @@ def shutdown():
         pool.shutdown(wait=True, cancel_futures=True)
 
 
-# How long before a stream url's `expire=` preload re-extracts it, and
-# how long it trusts a stream url that has no usable `expire=`. They
-# reflect how hosts sign urls, so they are not Config settings.
+# How long before a stream url's expiry (see _parse_expire) preload
+# re-extracts it, and how long it trusts a stream url that has no usable
+# one. They reflect how hosts sign urls, so they are not Config settings.
 EXPIRY_MARGIN = timedelta(minutes=10)
 UNKNOWN_EXPIRY_MAX_AGE = timedelta(minutes=10)
 
@@ -174,8 +180,8 @@ class Preload(Enum):
     FAILED: an extraction was needed and failed.
     CURRENT: nothing needed extracting - the song has no webpage_url, is a
     local-library song, has a stream url not within EXPIRY_MARGIN of its
-    expire= (or, for a song not from a custom link, the link is its own
-    stream), has a stream url with no usable expire= extracted less
+    expiry (or, for a song not from a custom link, the link is its own
+    stream), has a stream url with no usable expiry extracted less
     than UNKNOWN_EXPIRY_MAX_AGE ago - and, for a piped song, carries its
     download info - or another caller's in-flight extraction of it
     succeeded.
@@ -226,17 +232,35 @@ def _search_youtube(title: str, count: int = 1) -> list[dict]:
     return r["entries"]
 
 
+@dataclass(frozen=True)
+class _QueuedPage:
+    """A queued song's page URL, loaded again under the admitted link of
+    the checked track that queued it."""
+
+    url: str
+    checked: CheckedTrack
+
+
+Loadable = Union[str, CheckedTrack, _QueuedPage]
+
+
 async def load_song(track: Union[str, CheckedTrack]) -> LoadResult:
     """Loads a plain track or one the message-link gate checked."""
     return await _load(Lane.LOAD, track)
 
 
-async def _load(lane: Lane, track: Union[str, CheckedTrack]) -> LoadResult:
-    """Runs _load_song in the given lane and stamps the result."""
+async def _load(lane: Lane, track: Loadable) -> LoadResult:
+    """Runs _load_song in the given lane and stamps the result: each
+    song with the time and, when `track` is a checked track with an
+    admitted link, with that checked track."""
     result = await _run_sync(lane, _load_song, track)
     now = _now()
+    queued_by = None
+    if isinstance(track, CheckedTrack) and track.admitted_link is not None:
+        queued_by = track
     for song in result.songs:
         song.extracted_at = now
+        song.checked_track = queued_by
     return result
 
 
@@ -342,14 +366,18 @@ def _download_info(data: dict) -> dict:
     return YoutubeDL.sanitize_info(kept, remove_private_keys=True)
 
 
-def _load_song(track: Union[str, CheckedTrack]) -> LoadResult:
+def _load_song(track: Loadable) -> LoadResult:
     """Loads `track`, the one place a checked track is unpacked. A
-    message link is fetched only when it is the checked track's admitted
-    link, which is held for this load alone; a plain string holds none."""
+    message link is fetched only when the checked track's admitted link
+    admits it; that link is held for this load alone, and a plain string
+    holds none."""
     global _admitted_link
     if isinstance(track, CheckedTrack):
         _admitted_link = track.admitted_link
         track = track.track
+    elif isinstance(track, _QueuedPage):
+        _admitted_link = track.checked.admitted_link
+        track = track.url
     else:
         _admitted_link = None
     try:
@@ -432,9 +460,19 @@ def _load_song_body(track: str) -> LoadResult:
     else:  # host is info extractor
         data = extract_info(track, host)
         host = SiteTypes.YT_DLP
-        # the message was fetched, but has no playable attachment
-        if data and is_message_link(track) and data.get("entries") == []:
-            raise SongError(config.SONGINFO_UNSUPPORTED)
+        if data and is_message_link(track):
+            if data.get("entries") == []:
+                # the message was fetched, but has no playable
+                # attachment, or not the one the link names
+                raise SongError(config.SONGINFO_UNSUPPORTED)
+            if "entries" not in data:
+                # an attachment link's one track: ffmpeg fetches the
+                # signed URL itself, as it does a custom link's
+                host = SiteTypes.CUSTOM
+                with _songinfo_errors():
+                    data["url"] = _loop.run_until_complete(
+                        resolve_redirects(data["url"])
+                    )
 
     if not data:
         raise SongError(config.SONGINFO_ERROR)
@@ -467,18 +505,29 @@ def _load_song_body(track: str) -> LoadResult:
     return LoadResult.of_song(song)
 
 
+# The hosts Discord serves attachments from: a URL signed there carries
+# its expiry as `ex=`, in hexadecimal Unix seconds.
+_DISCORD_CDN_HOSTS = frozenset({"cdn.discordapp.com", "media.discordapp.net"})
+
+
 def _parse_expire(url: str) -> Optional[int]:
-    expire = (
-        ("&" + urlparse(url).query).partition("&expire=")[2].partition("&")[0]
-    )
+    """When a stream URL expires, in Unix seconds: its `ex=` on Discord's
+    CDN hosts, its `expire=` on any other. None when it has no readable
+    one."""
+    parsed = urlparse(url)
+    name, base = "expire", 10
+    if parsed.hostname in _DISCORD_CDN_HOSTS:
+        name, base = "ex", 16
+    query = "&" + parsed.query
+    expire = query.partition(f"&{name}=")[2].partition("&")[0]
     try:
-        return int(expire)
+        return int(expire, base)
     except ValueError:
         return None
 
 
 def _expiry_date(expire: int) -> Optional[datetime]:
-    """The date of an `expire=` number, or None when it is unusable:
+    """The date of a _parse_expire() number, or None when it is unusable:
     an integer that cannot be represented as a date."""
     try:
         return datetime.fromtimestamp(expire, timezone.utc)
@@ -508,6 +557,10 @@ def _stream_url_is_current(song: Song) -> bool:
 
 
 async def preload(song: Song) -> Preload:
+    """Makes `song` ready to play, extracting its page URL again when
+    its stream url is missing or about to expire - a message link only
+    under the checked track that queued the song, so a song with none is
+    never fetched."""
     if song.webpage_url is None:
         return Preload.CURRENT
 
@@ -534,9 +587,12 @@ async def preload(song: Song) -> Preload:
     # future below, or a future preload() call on the same song hangs
     # forever awaiting it
     success = False
+    page = song.webpage_url
+    if song.checked_track is not None:
+        page = _QueuedPage(page, song.checked_track)
     try:
         try:
-            preloaded = await _load(Lane.PRELOAD, song.webpage_url)
+            preloaded = await _load(Lane.PRELOAD, page)
         except SongError:
             pass
         except Exception:
