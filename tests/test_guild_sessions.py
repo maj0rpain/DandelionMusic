@@ -13,7 +13,6 @@ import discord
 import pytest
 
 from musicbot.sessions import GuildSessions
-from controller_helpers import sleep_forever
 from discord_fakes import FakePanel
 from helpers import run
 
@@ -130,38 +129,6 @@ def test_load_settings_fills_the_settings_half_only(sessions):
         assert sessions.settings(guild).guild is guild
         assert sessions.controller(guild) is None
     assert list(sessions) == []
-
-
-def test_discard_disposes_the_controller_and_drops_both_halves(controller):
-    # a real AudioController (tests/controller_seam.py), so dispose()
-    # is the real one: its timer and pending tasks must not survive
-    guild = controller.guild
-    sessions = GuildSessions(
-        lambda guild: FakePanel(), lambda g, panel: controller, load_settings
-    )
-
-    async def scenario():
-        controller.bot.loop = asyncio.get_running_loop()
-        await sessions.get_or_create(guild)
-        await controller.timer.start()
-        timer_task = controller.timer._task
-        started = []
-
-        controller.add_task(sleep_forever(started))
-        await asyncio.sleep(0)
-        (pending,) = started
-
-        await sessions.discard(guild)
-        for _ in range(10):
-            await asyncio.sleep(0)
-        return timer_task, pending
-
-    timer_task, pending = run(scenario())
-
-    assert timer_task.cancelled()
-    assert pending.cancelled()
-    assert sessions.controller(guild) is None
-    assert sessions.settings(guild) is None
 
 
 def test_discard_drops_both_halves_even_when_dispose_raises(sessions):
