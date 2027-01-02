@@ -62,10 +62,11 @@ def test_every_uv_command_is_locked_and_none_frozen():
         assert "--frozen" not in command.split(), (source, command)
 
 
-def test_checks_workflow_runs_on_branches_and_prs():
-    triggers = _triggers(_load("checks.yml"))
-    assert triggers["push"] == {"branches": ["**"]}
-    assert "pull_request" in triggers
+def test_checks_workflow_runs_only_on_default_branch_pushes_and_all_prs():
+    assert _triggers(_load("checks.yml")) == {
+        "push": {"branches": ["master"]},
+        "pull_request": None,
+    }
 
 
 def test_dependabot_config_covers_every_ecosystem_weekly_in_one_group():
