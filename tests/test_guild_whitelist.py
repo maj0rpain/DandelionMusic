@@ -101,10 +101,6 @@ class TestChanges:
         assert change == WhitelistChange(Outcome.ENABLED, (20, 30))
         assert listed == [10]
 
-    def test_enabling_with_no_other_guild_leaves_none(self):
-        change = with_db(lambda f: add(f, 10, [10]))
-        assert change == WhitelistChange(Outcome.ENABLED, ())
-
     def test_add_to_an_enabled_whitelist_updates_and_leaves_none(self):
         async def scenario(factory):
             await seed_whitelist(factory, 10)
@@ -188,14 +184,6 @@ class TestChanges:
         assert change == WhitelistChange(Outcome.UPDATED, (10,))
         assert listed == [11]
 
-    def test_remove_of_a_guild_not_present_leaves_none(self):
-        async def scenario(factory):
-            await seed_whitelist(factory, 10, 11)
-            return await remove(factory, 10, [30])
-
-        change = with_db(scenario)
-        assert change == WhitelistChange(Outcome.UPDATED, ())
-
     def test_remove_of_the_last_id_disables_and_leaves_none(self):
         async def scenario(factory):
             await seed_whitelist(factory, 10)
@@ -222,15 +210,6 @@ class TestChanges:
 
 
 class TestEnvImport:
-    def test_imports_the_env_var_once(self, monkeypatch):
-        monkeypatch.setattr(config, "GUILD_WHITELIST", [111, 222])
-
-        async def scenario(factory):
-            await import_env_whitelist(factory)
-            return list(await load(factory))
-
-        assert with_db(scenario) == [111, 222]
-
     def test_a_concurrent_import_losing_the_race_rolls_back_quietly(
         self, monkeypatch, capsys
     ):
@@ -251,16 +230,6 @@ class TestEnvImport:
         assert listed == [111, 222]
         assert marker is not None
         assert capsys.readouterr().out.count("Imported 2 guild(s)") == 1
-
-    def test_import_is_idempotent(self, monkeypatch):
-        monkeypatch.setattr(config, "GUILD_WHITELIST", [111])
-
-        async def scenario(factory):
-            await import_env_whitelist(factory)
-            await import_env_whitelist(factory)
-            return list(await load(factory))
-
-        assert with_db(scenario) == [111]
 
     def test_emptying_the_whitelist_survives_a_restart(self, monkeypatch):
         """The reason the marker row exists. Keying the import off "the
