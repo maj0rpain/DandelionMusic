@@ -1174,6 +1174,7 @@ def test_a_play_the_voice_client_refuses_is_not_recorded(
     controller, monkeypatch, tmp_path
 ):
     _fake_ffmpeg(monkeypatch)
+    started = _recording_downloads(monkeypatch)
     _queue(controller, "refused")
     controller.guild.voice_client.playing = True
 
@@ -1185,6 +1186,7 @@ def test_a_play_the_voice_client_refuses_is_not_recorded(
     # the on_play_failed teardown snapshots the queue, then empties it
     assert _backup(controller, tmp_path) == ["refused"]
     assert _titles(controller) == []
+    assert started[0].killed and started[0].waited
 
 
 def test_a_source_that_cannot_be_built_goes_the_play_failed_path(
@@ -2701,21 +2703,6 @@ def test_a_song_without_download_info_starts_no_yt_dlp(
 
     assert source.original.url is subprocess.DEVNULL
     assert "no download info" in capsys.readouterr().err
-
-
-def test_a_refused_play_cleans_up_the_source_before_the_failure_path(
-    controller, monkeypatch
-):
-    _fake_ffmpeg(monkeypatch)
-    started = _recording_downloads(monkeypatch)
-    _queue(controller, "refused")
-    controller.guild.voice_client.playing = True
-
-    async def scenario():
-        await controller.play_song(controller.playlist[0])
-
-    _run(controller, scenario)
-    assert started[0].killed and started[0].waited
 
 
 def test_a_local_library_song_opens_only_file(controller, monkeypatch):
