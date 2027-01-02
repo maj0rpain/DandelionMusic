@@ -31,6 +31,7 @@ from helpers import (
     run,
     shell_commands,
     type_checking_imports,
+    utf16_units,
 )
 
 
@@ -266,6 +267,10 @@ def test_command_of_an_instance_reads_that_instance():
     command = command_of(own, "ping")
     assert command is own.ping
     assert command is not command_of(OneCommandCog, "ping")
+
+
+def test_utf16_units_counts_an_emoji_outside_the_basic_plane_twice():
+    assert utf16_units("aé\U0001f600") == 4
 
 
 @pytest.mark.parametrize("playing", [False, True])

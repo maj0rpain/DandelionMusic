@@ -46,7 +46,7 @@ from discord_fakes import (
     make_bot,
     shared_cog,
 )
-from helpers import attribute_names, imported_names, run
+from helpers import attribute_names, imported_names, run, utf16_units
 from library_fakes import external_stats, library_song
 
 INDEX = {
@@ -946,10 +946,6 @@ def test_failed_defer_leaves_cursor_unchanged(click, error, monkeypatch):
     assert isinstance(raised, (aiohttp.ClientOSError, discord.NotFound))
     assert after == before
     assert resolved == []
-
-
-def utf16_units(text):
-    return len(text.encode("utf-16-le")) // 2
 
 
 def has_lone_surrogate(text):

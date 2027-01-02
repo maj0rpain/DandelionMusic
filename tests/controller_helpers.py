@@ -12,7 +12,7 @@ import types
 
 from musicbot.library import LocalTrack
 
-from discord_fakes import admission_without_join
+from discord_fakes import admission_without_join, shared_cog
 from helpers import run
 
 
@@ -255,6 +255,37 @@ def command_ctx(
         ),
     )
     return ctx, sent
+
+
+def shown_playlist_pages(monkeypatch, entries, playlist="p"):
+    """The pages `d!playlist show` hands the paginator for a saved
+    playlist of `entries`, each a `(url, title)`."""
+    from musicbot import playlists
+    from musicbot.commands import music
+
+    contents = playlists.PlaylistContents(
+        playlists.PlaylistRef("1", playlist),
+        [playlists.PlaylistEntry(url, title) for url, title in entries],
+    )
+
+    async def get(session_factory, ref):
+        return contents
+
+    shown = []
+
+    class Paginator:
+        def __init__(self, ctx, pages):
+            shown.extend(pages)
+
+        async def send(self):
+            pass
+
+    monkeypatch.setattr(playlists, "get", get)
+    monkeypatch.setattr(music, "SimplePaginator", Paginator)
+    ctx, _ = command_ctx()
+    cog = shared_cog(music.Music)
+    run(music.Music._playlist_show.callback(cog, ctx, playlist))
+    return shown
 
 
 def _local_batch(
