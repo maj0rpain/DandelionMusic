@@ -29,10 +29,14 @@ from helpers import (
     fail_backup_writes,
     run,
 )
+from message_link_fakes import LINK, gated_track
 
 PAGE = "https://example.invalid/full"
 STREAM = "https://stream.invalid/full"
 STAMP = datetime(2030, 1, 1, 12, 30, tzinfo=timezone(timedelta(hours=2)))
+# wrapped, so that the typed track and the admitted link differ; made
+# here, as the gate cannot be run while a test's own loop is running
+CHECKED = gated_track(f"<{LINK}>")
 
 FULL_RECORD = {
     "host": "YT_DLP",
@@ -45,6 +49,7 @@ FULL_RECORD = {
     "saved_entry": {"guild_id": "1234", "name": "mix", "url": "typed"},
     "extracted_at": "2030-01-01T12:30:00+02:00",
     "download_info": {"id": "full", "http_headers": {"User-Agent": "ua"}},
+    "checked_track": {"track": f"<{LINK}>", "admitted_link": LINK},
 }
 BARE_RECORD = {
     "host": "SPOTIFY",
@@ -57,6 +62,7 @@ BARE_RECORD = {
     "saved_entry": None,
     "extracted_at": None,
     "download_info": None,
+    "checked_track": None,
 }
 RECORD = {
     "version": 1,
@@ -86,6 +92,7 @@ def _full_song():
     )
     song.extracted_at = STAMP
     song.download_info = {"id": "full", "http_headers": {"User-Agent": "ua"}}
+    song.checked_track = CHECKED
     return song
 
 
@@ -150,6 +157,7 @@ def test_a_saved_queue_loads_with_every_field(backup):
                 "id": "full",
                 "http_headers": {"User-Agent": "ua"},
             },
+            "checked_track": CHECKED,
         },
         BARE_RECORD | {"host": SiteTypes.SPOTIFY},
     ]
@@ -174,6 +182,16 @@ def test_unknown_extra_keys_are_ignored(backup):
 
 def _without(record, key):
     return {name: value for name, value in record.items() if name != key}
+
+
+def test_a_record_from_before_the_checked_track_reads_as_having_none(backup):
+    song = _without(FULL_RECORD, "checked_track")
+    _write(backup, RECORD | {"queue": [song]})
+
+    (restored,) = backup.load().queue
+
+    assert restored.title == "Full"
+    assert restored.checked_track is None
 
 
 def _with_song(**fields):
@@ -214,6 +232,7 @@ def _with_entry(entry):
                 *(
                     RECORD | {"queue": [_without(FULL_RECORD, key)]}
                     for key in FULL_RECORD
+                    if key != "checked_track"
                 ),
                 *(
                     _with_song(**{key: 1})
@@ -233,6 +252,20 @@ def _with_entry(entry):
                     for key in FULL_RECORD["saved_entry"]
                 ),
                 _with_entry(FULL_RECORD["saved_entry"] | {"guild_id": 1234}),
+                *(
+                    _with_song(
+                        checked_track=FULL_RECORD["checked_track"] | {key: 1}
+                    )
+                    for key in FULL_RECORD["checked_track"]
+                ),
+                *(
+                    _with_song(
+                        checked_track=_without(
+                            FULL_RECORD["checked_track"], key
+                        )
+                    )
+                    for key in FULL_RECORD["checked_track"]
+                ),
             ]
         ),
     ],
@@ -328,6 +361,7 @@ def test_the_committed_legacy_pickle_loads(backup):
             "http_headers": {"User-Agent": "ua"},
             "epoch": 1798720200,
         },
+        "checked_track": None,
     }
     assert (local.host, local.url, local.title, local.duration) == (
         SiteTypes.LOCAL_LIBRARY,
@@ -352,6 +386,7 @@ def test_a_legacy_song_without_the_newer_fields_gets_none(backup):
     assert song.saved_entry is None
     assert song.extracted_at is None
     assert song.download_info is None
+    assert song.checked_track is None
 
 
 @pytest.mark.parametrize(

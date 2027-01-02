@@ -4,7 +4,7 @@ from typing import List, Optional
 import discord
 
 from musicbot import admission
-from musicbot.utils import CheckError
+from musicbot.admission import CheckError
 
 
 class OwnedView(discord.ui.View):

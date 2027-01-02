@@ -8,7 +8,7 @@ from config import config
 
 from musicbot import song as song_module
 from musicbot.playlists import PlaylistRef, SavedEntry
-from musicbot.song import LoadResult, Song
+from musicbot.song import LoadResult, Song, songs_embed
 from musicbot.urltext import SiteTypes
 
 from helpers import imported_names
@@ -26,16 +26,17 @@ def test_update_with_a_yt_dlp_playlist_name_keeps_the_saved_entry():
     assert song.saved_entry == SavedEntry(PlaylistRef("123", "mix"), URL)
 
 
-def test_a_new_song_has_no_saved_entry_stamp_or_download_info():
+def test_a_new_song_has_none_of_the_fields_set_after_it_is_built():
     song = Song(SiteTypes.YT_DLP, URL)
 
     assert song.saved_entry is None
     assert song.extracted_at is None
     assert song.download_info is None
+    assert song.checked_track is None
 
 
 @pytest.mark.parametrize(
-    "name", ["saved_entry", "extracted_at", "download_info"]
+    "name", ["saved_entry", "extracted_at", "download_info", "checked_track"]
 )
 def test_the_song_class_holds_no_default_for_a_song_field(name):
     assert not hasattr(Song, name)
@@ -151,6 +152,28 @@ def test_updating_with_a_missing_duration_keeps_the_stored_one(update):
 )
 def test_every_remote_song_but_a_custom_link_is_piped(host, piped):
     assert Song(host, "https://example.invalid/x").piped is piped
+
+
+def test_songs_embed_numbers_songs_and_links_all_but_local_ones():
+    embed = songs_embed(
+        "Queue",
+        [
+            Song(SiteTypes.YT_DLP, "https://example.com/a", title="A song"),
+            Song(SiteTypes.YT_DLP, "https://example.com/b?x=1"),
+            Song(
+                SiteTypes.LOCAL_LIBRARY,
+                "file:///music/tune.flac",
+                title="A local tune",
+            ),
+        ],
+    )
+
+    assert embed.title == "Queue"
+    assert [(f.name, f.value) for f in embed.fields] == [
+        ("1.", "[A song](https://example.com/a)"),
+        ("2.", "[example.com/b?x=1](https://example.com/b?x=1)"),
+        ("3.", "A local tune"),
+    ]
 
 
 def test_song_imports_playlists_for_type_checking_only():
