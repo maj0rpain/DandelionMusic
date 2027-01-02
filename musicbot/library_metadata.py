@@ -463,10 +463,10 @@ class Enricher:
     async def _artist_enrichment(
         self, artist_folder: str, sample_file: Path
     ) -> Enrichment:
-        """Each backend is queried once and feeds both halves of the
-        result - the same response carries the image and the
-        listener/popularity figures. Running the two concurrently
-        overlaps their waits instead of summing them."""
+        """Each backend is queried once. Last.fm's one response feeds both
+        halves of the result (image, listeners, tags); Spotify's artist
+        result carries only an image. Running the two concurrently overlaps
+        their waits instead of summing them."""
         artist_name, _ = await self._names(artist_folder, None, sample_file)
         spotify, lastfm = await asyncio.gather(
             self._spotify_artist.get(artist_name),
