@@ -14,7 +14,7 @@ services:
     # class default, so an empty string either fails startup outright
     # for any non-str setting (ENABLE_LOCAL_LIBRARY, VC_TIMEOUT,
     # MAX_SONG_PRELOAD, ...) or silently changes behaviour for a str
-    # one (BOT_PREFIX= disables text commands). Enumerating the
+    # one (BOT_PREFIX= turns the command prefix off). Enumerating the
     # settings also meant new ones were simply missed - LASTFM_API_KEY
     # and EXTRA_OWNERS never reached the container at all.
     #
