@@ -30,15 +30,6 @@ def _mentioned(form):
     return re.search(re.escape(form) + r"(?![\w-])", README) is not None
 
 
-def _git_ignores(path):
-    result = subprocess.run(
-        ["git", "check-ignore", "--no-index", "-q", path],
-        cwd=REPO_ROOT,
-        stdin=subprocess.DEVNULL,
-    )
-    return result.returncode == 0
-
-
 def _group_subcommands():
     """Every registered group's name and each alias, mapped to the set
     of its subcommands' names and aliases."""
@@ -119,12 +110,17 @@ def test_no_upstream_links():
     assert UPSTREAM not in cookies
 
 
-def test_new_cookies_file_is_git_ignored():
-    assert _git_ignores("config/cookies/my-cookies.txt")
-
-
-def test_placeholder_cookies_file_stays_tracked():
-    assert not _git_ignores("config/cookies/cookies.txt")
+def test_git_ignores_a_new_cookies_file_but_not_the_placeholder():
+    new_file = "config/cookies/my-cookies.txt"
+    placeholder = "config/cookies/cookies.txt"
+    result = subprocess.run(
+        ["git", "check-ignore", "--no-index", new_file, placeholder],
+        cwd=REPO_ROOT,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    assert result.stdout.splitlines() == [new_file]
 
 
 def test_dockerignore_excludes_the_cookies_directory():
