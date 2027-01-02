@@ -146,8 +146,8 @@ def shutdown():
 
 
 # How long before a stream url's `expire=` preload re-extracts it, and
-# how long it trusts a stream url that has no `expire=`. They reflect how
-# hosts sign urls, so they are not Config settings.
+# how long it trusts a stream url that has no usable `expire=`. They
+# reflect how hosts sign urls, so they are not Config settings.
 EXPIRY_MARGIN = timedelta(minutes=10)
 UNKNOWN_EXPIRY_MAX_AGE = timedelta(minutes=10)
 
@@ -172,8 +172,8 @@ class Preload(Enum):
     CURRENT: nothing needed extracting - the song has no webpage_url, is a
     local-library song, has a stream url not within EXPIRY_MARGIN of its
     expire= (or, for a song not from a custom link, the link is its own
-    stream), has a stream url with no expire= extracted less than
-    UNKNOWN_EXPIRY_MAX_AGE ago - and, for a piped song, carries its
+    stream), has a stream url with no usable expire= extracted less
+    than UNKNOWN_EXPIRY_MAX_AGE ago - and, for a piped song, carries its
     download info - or another caller's in-flight extraction of it
     succeeded.
     EXTRACTED: this call ran an extraction and updated the song.
@@ -467,21 +467,34 @@ def _parse_expire(url: str) -> Optional[int]:
         return None
 
 
+def _expiry_date(expire: int) -> Optional[datetime]:
+    """The date of an `expire=` number, or None when it is unusable:
+    an integer that cannot be represented as a date."""
+    try:
+        return datetime.fromtimestamp(expire, timezone.utc)
+    except (ValueError, OverflowError, OSError):
+        # which one is raised depends on the number and the platform
+        return None
+
+
 def _stream_url_is_current(song: Song) -> bool:
     expire = _parse_expire(song.url)
-    if expire is None:
+    if (
+        expire is not None
+        and song.host is not SiteTypes.CUSTOM
+        and expire == _parse_expire(song.webpage_url)
+    ):
+        # the link is its own stream: re-extracting cannot refresh it
+        return True
+    expires_at = None if expire is None else _expiry_date(expire)
+    if expires_at is None:
         return (
             song.extracted_at is not None
             and _now() - song.extracted_at < UNKNOWN_EXPIRY_MAX_AGE
         )
-    if song.host is not SiteTypes.CUSTOM and expire == _parse_expire(
-        song.webpage_url
-    ):
-        # the link is its own stream: re-extracting cannot refresh it
-        return True
-    return _now() < datetime.fromtimestamp(expire, timezone.utc) - (
-        EXPIRY_MARGIN
-    )
+    # the margin goes on the clock: subtracting it from a date near the
+    # lowest representable one would overflow
+    return _now() + EXPIRY_MARGIN < expires_at
 
 
 async def preload(song: Song) -> Preload:
