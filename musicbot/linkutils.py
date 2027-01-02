@@ -4,6 +4,7 @@ import socket
 import ipaddress
 import asyncio
 from enum import StrEnum
+from functools import lru_cache
 from dataclasses import dataclass
 from traceback import print_exc
 from urllib.parse import urlparse
@@ -120,12 +121,15 @@ spotify_api = build_spotify_api(config.SPOTIFY_ID, config.SPOTIFY_SECRET)
 
 ExtractorT = Union[InfoExtractor, LazyLoadExtractor]
 EXTRACTORS = gen_extractor_classes()
+# how many URLs get_ie remembers the answer for, in each process
+EXTRACTOR_CACHE_SIZE = 1024
 # The extractors every yt-dlp instance the bot starts may use: all but the
 # generic one, which fetches any url it is given. Read by the worker's
 # downloader (loader.py) and the piped download process
 # (audio_source.py).
 ALLOWED_EXTRACTORS = ("default", "-generic")
 YT_IE = next(ie for ie in EXTRACTORS if ie.IE_NAME == "youtube")
+YT_SEARCH_IE = next(ie for ie in EXTRACTORS if ie.IE_NAME == "youtube:search")
 headers = {}
 
 # aiohttp binds a ClientSession to whatever loop is running when it is
@@ -468,7 +472,11 @@ def fetch_playlist_with_api(
     return SpotifyTracks(links, truncation)
 
 
+@lru_cache(maxsize=EXTRACTOR_CACHE_SIZE)
 def get_ie(url: str) -> Optional[ExtractorT]:
+    """The first non-generic extractor that claims the URL, or None.
+    Both answers are remembered: EXTRACTORS never changes after import,
+    and an extractor's claim is taken to depend on the URL alone."""
     for ie in EXTRACTORS:
         if ie.suitable(url) and ie.IE_NAME != "generic":
             return ie

@@ -81,6 +81,15 @@ MEDIASITE_URL = (
 )
 
 
+@pytest.fixture
+def no_remembered_extractors():
+    """No answer get_ie remembers coming in or going out, for a test that
+    patches the extractor list."""
+    linkutils.get_ie.cache_clear()
+    yield
+    linkutils.get_ie.cache_clear()
+
+
 class TestIdentifyUrl:
     @pytest.mark.parametrize(
         "text",
@@ -106,7 +115,9 @@ class TestIdentifyUrl:
         assert not isinstance(result, SiteTypes)
         assert result.IE_NAME == ie_name
 
-    def test_a_real_search_extractor_class_keeps_its_prefix(self, monkeypatch):
+    def test_a_real_search_extractor_class_keeps_its_prefix(
+        self, monkeypatch, no_remembered_extractors
+    ):
         # as when yt-dlp's lazy extractors are off
         monkeypatch.setattr(linkutils, "EXTRACTORS", [YoutubeSearchIE])
         assert identify_url("ytsearch:foo") is YoutubeSearchIE
