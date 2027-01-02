@@ -64,9 +64,10 @@ def spotify_session() -> requests.Session:
     """A requests session whose retries match spotipy's own defaults,
     except that a Retry-After wait is capped at RETRY_AFTER_MAX.
 
-    Hand-copied from spotipy 2.26.0. connect, read, allowed_methods and
-    backoff_factor are copied from Spotify._build_session; total and
-    status are read from Spotify.max_retries and status_forcelist from
+    Hand-copied from spotipy 2.26.1. connect, read, allowed_methods,
+    raise_on_status and backoff_factor are copied from
+    Spotify._build_session; total and status are read from
+    Spotify.max_retries and status_forcelist from
     Spotify.default_retry_codes. retry_after_max is our one addition.
     tests/test_worker_network_limits.py fails if spotipy drifts."""
     retry = Retry(
@@ -75,6 +76,9 @@ def spotify_session() -> requests.Session:
         read=False,
         allowed_methods=frozenset(["GET", "POST", "PUT", "DELETE"]),
         status=Spotify.max_retries,
+        # the last response is returned once retries run out, so spotipy
+        # reports its real status and message
+        raise_on_status=False,
         backoff_factor=0.3,
         status_forcelist=Spotify.default_retry_codes,
         retry_after_max=RETRY_AFTER_MAX,
