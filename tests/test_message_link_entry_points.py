@@ -314,7 +314,7 @@ def test_the_plugin_refuses_a_forbidden_link_and_does_not_load(monkeypatch):
     assert seen.events == [("reply", config.MESSAGE_LINK_FORBIDDEN)]
 
 
-def test_one_forbidden_link_among_several_reactions_still_queues_the_rest(
+def test_a_reaction_refuses_forbidden_links_before_the_join_and_loads_the_rest(
     monkeypatch,
 ):
     other = "https://www.youtube.com/watch?v=aaaaaaaaaaa"
