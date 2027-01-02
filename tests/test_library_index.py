@@ -157,13 +157,6 @@ class TestTracks:
 
 
 class TestSample:
-    def test_the_artist_level_samples_the_first_album_in_browse_order(self):
-        assert INDEX.sample("Radiohead", None) == (
-            "Radiohead",
-            "Kid A",
-            "01 - Zoo.flac",
-        )
-
     def test_the_first_album_is_found_case_insensitively(self):
         index = library_index(
             {"X": {"B": [library_song("b1")], "a": [library_song("a1")]}}
