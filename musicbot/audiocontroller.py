@@ -257,7 +257,7 @@ class AudioController(object):
             on_play_failed=lambda: self.udisconnect("playback error"),
             get_loop=lambda: self.bot.loop,
             log_label=self._log_label,
-            connect_timeout=utils.VC_CONNECT_TIMEOUT,
+            connect_timeout=admission.VC_CONNECT_TIMEOUT,
         )
 
         # according to Python documentation, we need

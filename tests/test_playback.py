@@ -13,7 +13,7 @@ def test_playback_imports_no_song_bot_or_playlist_class_at_runtime():
     forbidden = {
         "musicbot.song",
         "musicbot.bot",
-        "musicbot.utils",
+        "musicbot.admission",
         "musicbot.playlist.Playlist",
     }
     assert not forbidden & imported
