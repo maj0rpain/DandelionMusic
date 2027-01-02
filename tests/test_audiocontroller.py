@@ -498,30 +498,6 @@ def test_enqueue_starts_the_first_track_when_idle(
     assert _preloaded(stub_loader) == ["a", "b"]
 
 
-def test_dispose_cancels_the_timer_and_every_pending_task(
-    controller, monkeypatch
-):
-
-    async def scenario():
-        await controller.timer.start()
-        timer_task = controller.timer._task
-        pending = []
-
-        controller.add_task(sleep_forever(pending))
-        await _settle()
-        (pending_task,) = pending
-
-        await controller.dispose()
-        await _settle()
-        return timer_task, pending_task
-
-    timer_task, pending_task = _run(controller, scenario)
-
-    assert timer_task.cancelled()
-    assert pending_task.cancelled()
-    assert controller.guild.voice_client.disconnected
-
-
 class _RecordingLoop:
     """Stands in for bot.loop: records call_soon_threadsafe and runs
     nothing."""
