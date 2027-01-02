@@ -53,6 +53,7 @@ Button play plugin:
 * Set emoji with the setting command to enable this feature
 * Emote must be available for bot
 * Needs Manage Message permissions
+* With a command channel set, the button is offered only under links posted in that channel
 
 <a id="custom-cookies"></a>
 Custom Cookies:
