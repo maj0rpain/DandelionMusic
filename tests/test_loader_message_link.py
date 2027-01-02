@@ -171,6 +171,13 @@ def test_after_a_load_that_raised_a_plain_load_is_still_refused(
     assert len(client.made) == fetched
 
 
+def test_a_load_that_raised_leaves_no_link_admitted(client):
+    FakeHTTPClient.fetch_error = RuntimeError("boom")
+    with pytest.raises(SongError):
+        loader._load_song(gated_track(LINK))
+    assert loader.admits_link(LINK) is False
+
+
 def test_after_a_checked_load_the_hop_check_still_refuses(client):
     loader._load_song(gated_track(LINK))
     fetched = len(client.made)

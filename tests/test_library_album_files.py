@@ -36,8 +36,8 @@ def filenames(songs):
 def test_sidecar_beside_its_track_is_left_out_silently(add_files, capsys):
     add_files("Artist", "Album", "01 Track.flac", "._01 Track.flac")
     index = library.build_index()
-    assert filenames(index["Artist"]["Album"]) == ["01 Track.flac"]
-    assert library.sample_track(index, "Artist", "Album") == (
+    assert filenames(index.songs("Artist", "Album")) == ["01 Track.flac"]
+    assert index.sample("Artist", "Album") == (
         "Artist",
         "Album",
         "01 Track.flac",
@@ -50,8 +50,8 @@ def test_album_of_only_sidecars_is_absent_with_its_artist(add_files):
     add_files("Mixed", "Sidecars", "._01 Track.flac", "._02 Track.flac")
     add_files("Only Sidecars", "Album", "._01 Track.flac")
     index = library.build_index()
-    assert {artist: list(albums) for artist, albums in index.items()} == {
-        "Mixed": ["Real"]
+    assert {artist: index.albums(artist) for artist in index.artists()} == {
+        "Mixed": ("Real",)
     }
 
 
@@ -82,7 +82,7 @@ def test_only_entries_named_like_tracks_are_statted(add_files, monkeypatch):
 def test_dot_prefixed_track_that_is_no_sidecar_is_indexed(add_files):
     add_files("Artist", "Album", "...Intro.flac", ".Hidden.flac")
     index = library.build_index()
-    assert filenames(index["Artist"]["Album"]) == [
+    assert filenames(index.songs("Artist", "Album")) == [
         "...Intro.flac",
         ".Hidden.flac",
     ]
@@ -91,7 +91,7 @@ def test_dot_prefixed_track_that_is_no_sidecar_is_indexed(add_files):
 def test_songs_come_out_in_file_name_order(add_files):
     add_files("Artist", "Album", "03 A.flac", "01 C.flac", "02 B.flac")
     index = library.build_index()
-    assert filenames(index["Artist"]["Album"]) == [
+    assert filenames(index.songs("Artist", "Album")) == [
         "01 C.flac",
         "02 B.flac",
         "03 A.flac",
@@ -101,4 +101,4 @@ def test_songs_come_out_in_file_name_order(add_files):
 def test_upper_case_extension_is_indexed(add_files):
     add_files("Artist", "Album", "01 Track.FLAC")
     index = library.build_index()
-    assert filenames(index["Artist"]["Album"]) == ["01 Track.FLAC"]
+    assert filenames(index.songs("Artist", "Album")) == ["01 Track.FLAC"]
