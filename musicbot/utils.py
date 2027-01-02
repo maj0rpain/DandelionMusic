@@ -12,7 +12,6 @@ from typing import (
     Iterable,
     Optional,
     Union,
-    List,
 )
 
 from discord import (
@@ -220,12 +219,6 @@ def songs_embed(title: str, songs: Iterable[Song]) -> Embed:
         )
 
     return embed
-
-
-def chunks(lst: list, n: int) -> List[list]:
-    """Yield successive n-sized chunks from lst."""
-    for i in range(0, len(lst), n):
-        yield lst[i : i + n]
 
 
 class Timer:
