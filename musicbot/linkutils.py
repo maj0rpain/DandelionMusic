@@ -397,7 +397,8 @@ async def fetch_spotify(
 async def fetch_spotify_playlist(
     url: str, list_type: SpotifyPlaylistTypes, code: str
 ) -> SpotifyTracks:
-    """Returns the Spotify links, and how many tracks are missing"""
+    """Returns the playlist's or album's Spotify links, with a `Truncation`
+    when it was cut short."""
 
     return await _api_or_public_page(
         lambda: fetch_playlist_with_api(list_type, code),
