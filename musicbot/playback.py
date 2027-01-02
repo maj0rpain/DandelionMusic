@@ -4,7 +4,9 @@ when the playlist backup is written.
 
 Playback depends only on the narrow ports its owner injects (callables,
 a timer, a log label and the connect timeout), never on the bot, the
-guild or the queue.
+guild or the queue, nor on how a source is built: from
+`musicbot.audio_source` it takes only `ForwardingSource`, the base its
+audio probe forwards through.
 discord.py's `after=` callback runs on its audio thread and only hops
 to the loop (`call_soon_threadsafe`); everything else here is
 loop-only.
@@ -18,6 +20,7 @@ from typing import TYPE_CHECKING, Awaitable, Callable, Optional, Protocol
 
 import discord
 
+from musicbot.audio_source import ForwardingSource
 from musicbot.playlist import PauseState
 
 if TYPE_CHECKING:
@@ -63,39 +66,22 @@ class TimerPort(Protocol):
         pass
 
 
-class _AudioProbe(discord.AudioSource):
-    """A pass-through audio source: forwards `read()`, `is_opus()`,
-    `cleanup()` and every other attribute read and write (`volume`,
-    `original`) to the source it wraps, and records whether any
-    `read()` returned a non-empty frame. That flag is the only work it
-    does on discord.py's audio thread."""
+class _AudioProbe(ForwardingSource):
+    """A pass-through audio source that records whether any `read()`
+    returned a non-empty frame. That flag is the only work it does on
+    discord.py's audio thread."""
 
-    _OWN = ("_wrapped", "produced_audio")
+    _OWN = ("produced_audio",)
 
     def __init__(self, wrapped):
-        object.__setattr__(self, "_wrapped", wrapped)
-        object.__setattr__(self, "produced_audio", False)
+        super().__init__(wrapped)
+        self.produced_audio = False
 
     def read(self):
-        frame = self._wrapped.read()
+        frame = super().read()
         if frame:
             self.produced_audio = True
         return frame
-
-    def is_opus(self):
-        return self._wrapped.is_opus()
-
-    def cleanup(self):
-        self._wrapped.cleanup()
-
-    def __getattr__(self, name):
-        return getattr(self._wrapped, name)
-
-    def __setattr__(self, name, value):
-        if name in self._OWN:
-            object.__setattr__(self, name, value)
-        else:
-            setattr(self._wrapped, name, value)
 
 
 class _PlayingTrack:
