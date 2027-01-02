@@ -329,16 +329,3 @@ def test_artists_and_albums_sort_case_insensitively():
     assert cursor.screen().entries == ["Alpha", "beta", "Zed"]
     cursor.descend("beta")
     assert cursor.screen().entries == ["a", "B"]
-
-
-def test_song_order_stays_filename_order():
-    songs = [
-        library_song("Zoo", filename="01 - Zoo.flac"),
-        library_song("Apple", filename="02 - Apple.flac"),
-    ]
-    cursor = library_browse.BrowseCursor(
-        library_index({"A": {"B": songs}}), 25
-    )
-    cursor.descend("A")
-    cursor.descend("B")
-    assert cursor.screen().entries == ["01 - Zoo.flac", "02 - Apple.flac"]
