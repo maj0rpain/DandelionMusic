@@ -24,7 +24,7 @@ class AudioTags(NamedTuple):
     album_artist: Optional[str]
     genre: Optional[str]
     year: Optional[int]
-    bitrate: Optional[int]  # bits per second, lossy formats
+    bitrate: Optional[int]  # bits per second
     sample_rate: Optional[int]  # Hz
     bit_depth: Optional[int]  # bits per sample, recorded only for lossless
 
@@ -150,9 +150,9 @@ def read_tags(path: Path, *, strict: bool = False) -> AudioTags:
         info = audio.info
         duration = whole_seconds(info.length) if info is not None else None
         # stream details are format-specific attributes on mutagen's
-        # StreamInfo - lossy formats carry a bitrate, lossless ones
-        # carry bit depth (read per format: mutagen reports a
-        # placeholder one for AAC), and none of them carry every field
+        # StreamInfo - most formats carry a bitrate and sample rate;
+        # only lossless ones carry a bit depth (read per format:
+        # mutagen reports a placeholder one for AAC)
         bitrate = getattr(info, "bitrate", None) or None
         sample_rate = getattr(info, "sample_rate", None) or None
         bit_depth = fmt.bit_depth(info)
