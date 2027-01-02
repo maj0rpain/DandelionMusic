@@ -16,6 +16,7 @@ from musicbot.linkutils import SiteTypes
 from musicbot.song import LoadResult, Song
 from musicbot.truncation import Truncation, TruncationReason
 from helpers import fake_redirect_follower, run
+from message_link_fakes import LINK
 
 Preload = loader.Preload
 
@@ -212,10 +213,18 @@ def test_an_expire_within_the_margin_is_reextracted(monkeypatch):
     assert calls == [URL]
 
 
-def test_an_expire_beyond_the_margin_is_current(monkeypatch):
+@pytest.mark.parametrize(
+    "webpage_url",
+    [
+        pytest.param(URL, id="plain-url"),
+        pytest.param(LINK, id="message-link"),
+    ],
+)
+def test_an_expire_beyond_the_margin_is_current(monkeypatch, webpage_url):
     _never_loads(monkeypatch)
     _clock(monkeypatch)
     song = _song(url=_expiring_in(11 * MINUTE))
+    song.webpage_url = webpage_url
     assert run(loader.preload(song)) is Preload.CURRENT
 
 
