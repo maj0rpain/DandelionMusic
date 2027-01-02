@@ -288,6 +288,15 @@ class TestStats:
         index = library_index({"A": {"B": songs}})
         assert index.stats("A", "B").quality == "320 kbps"
 
+    def test_quality_averages_lossy_bitrates(self):
+        songs = [
+            library_song("a", bitrate=320000, fmt="MP3"),
+            library_song("b", bitrate=320000, fmt="MP3"),
+            library_song("c", bitrate=130000, fmt="MP3"),
+        ]
+        index = library_index({"A": {"B": songs}})
+        assert index.stats("A", "B").quality == "257 kbps"
+
     def test_quality_is_none_without_stream_info(self):
         assert INDEX.stats("Radiohead", "Kid A").quality is None
 

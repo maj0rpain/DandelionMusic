@@ -233,9 +233,10 @@ def _score(
     load-bearing, not incidental.
 
     difflib's ratio alone under-rates a short query against a long
-    name - "computer" against "OK Computer" is only 0.63, and falls
-    further the longer the album title gets - so a hit inside the
-    candidate gets a floor of its own. An exact match scores 1.0.
+    name - "bow" against "In Rainbows" is only 0.43, under
+    _SCORE_FLOOR, and falls further the longer the album title gets -
+    so a hit inside the candidate gets a floor of its own. An exact
+    match scores 1.0.
 
     Matching a whole word outranks matching a fragment, because
     coverage alone reads a short query as a better hit the shorter the
@@ -302,8 +303,9 @@ class LevelStats(NamedTuple):
 
 def _quality(songs: Sequence[LibrarySong]) -> Optional[str]:
     """Short stream descriptor for one album - "16-bit / 44.1 kHz" for
-    lossless, "320 kbps" for lossy. Picks the most common values so a
-    single oddly-encoded bonus track doesn't decide the label."""
+    lossless, "320 kbps" for lossy. Lossless picks the most common depth
+    and rate, so a single oddly-encoded bonus track doesn't decide the
+    label; lossy shows the average bitrate."""
     depths = Counter(s.bit_depth for s in songs if s.bit_depth)
     rates = Counter(s.sample_rate for s in songs if s.sample_rate)
     if depths and rates:
@@ -752,10 +754,10 @@ def library_path_from_uri(uri: str, root: PurePath) -> Optional[PurePath]:
     `localhost` authority takes a drive URI (`file:///C:/...`, the
     `/` before the drive dropped); any other authority is a UNC host
     (`file://nas/share/...` is `\\nas\share\...`, never with a drive
-    after it); `/` and `\` both separate segments; and comparison
-    ignores case. Refused on both: a remainder that still starts with
-    `//` once the authority is stripped, the drive-bar form (`C|`,
-    also encoded) and a `.` or `..` segment.
+    after it); the drive-bar form (`C|`, also encoded) is refused; `/`
+    and `\` both separate segments; and comparison ignores case.
+    Refused on both: a remainder that still starts with `//` once the
+    authority is stripped, and a `.` or `..` segment.
 
     Containment is lexical, on the path as written, not on its
     resolved target. Symlinks under the library root are trusted as
