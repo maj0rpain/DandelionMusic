@@ -697,6 +697,16 @@ def test_search_results_is_clamped_to_the_keycap_range(
     assert cfg.SEARCH_RESULTS == expected
 
 
+@pytest.mark.parametrize(
+    "raw, expected", [(-1, 0), (0, 0), (15, 15), (25, 25), (30, 25)]
+)
+def test_max_song_preload_is_clamped_to_0_through_25(
+    config_factory, raw, expected
+):
+    cfg = config_factory(f"MAX_SONG_PRELOAD={raw}\n")
+    assert cfg.MAX_SONG_PRELOAD == expected
+
+
 def test_config_no_longer_writes_anything():
     """Config is read-only now. save() and the .env writer are gone."""
     from config import config
