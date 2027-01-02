@@ -125,9 +125,10 @@ def read_tags(path: Path, *, strict: bool = False) -> AudioTags:
     """Best-effort tag read for a local library file. Never raises -
     an unreadable/corrupt file or a format mutagen can't parse just
     yields all-None, so callers fall back to filename-derived data.
-    With strict=True an I/O failure (an OSError, bare or wrapped by
-    mutagen) is raised, unprinted, instead; a corrupt file or one with
-    no tags still yields all-None."""
+    A readable file with no tags has None for every tag field but keeps
+    its duration and stream details. With strict=True an I/O failure (an
+    OSError, bare or wrapped by mutagen) is raised, unprinted, instead;
+    a corrupt file still yields all-None."""
     try:
         audio = MutagenFile(path, easy=True)
     except Exception as e:
