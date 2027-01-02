@@ -1,5 +1,7 @@
 """The size rules for replies, driven with plain values."""
 
+import pytest
+
 from musicbot import reply_size
 
 from helpers import imported_names, imported_roots, utf16_units
@@ -48,6 +50,12 @@ class TestLinesIntoMessages:
         assert reply_size.split_lines(["\U0001f600" * 1001]) == [
             "\U0001f600" * 999 + "…"
         ]
+
+    @pytest.mark.parametrize("blank", ["", " \t"], ids=["empty", "spaces"])
+    def test_a_blank_line_beside_a_full_text_gives_no_blank_text(self, blank):
+        full = "x" * 2000
+
+        assert reply_size.split_lines([blank, full, blank]) == [full]
 
 
 class TestLinkFieldValue:

@@ -137,12 +137,24 @@ def test_show_lists_an_untitled_entry_by_its_url(monkeypatch):
     assert "[u](u)" in shown[0].fields[0].value
 
 
-def test_show_names_an_untitled_entry_by_its_bare_url(monkeypatch):
+@pytest.mark.parametrize("title", [None, " \t"], ids=["none", "whitespace"])
+def test_show_names_an_untitled_entry_by_its_bare_url(monkeypatch, title):
     shown = shown_playlist_pages(
-        monkeypatch, [("https://example.com/x", None)]
+        monkeypatch, [("https://example.com/x", title)]
     )
 
     assert shown[0].fields[0].value == "[example.com/x](https://example.com/x)"
+
+
+def test_show_names_a_blank_titled_unlinkable_entry_by_its_cut_bare_url(
+    monkeypatch,
+):
+    url = "https://example.com/" + "s" * 1100
+
+    shown = shown_playlist_pages(monkeypatch, [(url, " \t")])
+
+    # 12 units of "example.com/" and the ellipsis leave 1011
+    assert shown[0].fields[0].value == "example.com/" + "s" * 1011 + "…"
 
 
 def test_the_music_cog_imports_nothing_from_the_settings_module():

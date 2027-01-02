@@ -58,6 +58,14 @@ async def _send_lines(ctx, lines: List[str]) -> None:
         await ctx.send(text)
 
 
+def _shown_name(entry: playlists.PlaylistEntry) -> str:
+    """The entry's title, or its bare URL when the title is missing or
+    only whitespace, which Discord would refuse as a blank value."""
+    if entry.title and entry.title.strip():
+        return entry.title
+    return bare_url(entry.url)
+
+
 class AudioContext(Context):
     audiocontroller: AudioController
 
@@ -642,7 +650,7 @@ class Music(commands.Cog):
         fields = [
             (
                 str(number),
-                link_value(entry.title or bare_url(entry.url), entry.url),
+                link_value(_shown_name(entry), entry.url),
             )
             for number, entry in enumerate(contents.entries, start=1)
         ]

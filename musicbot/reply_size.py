@@ -29,7 +29,8 @@ def cut(text: str, limit: int) -> str:
 
 def split_lines(lines: Iterable[str], limit: int = MESSAGE_LIMIT) -> list[str]:
     """The message texts that carry `lines` in order, each holding as
-    many whole lines as fit. A line over `limit` on its own is cut."""
+    many whole lines as fit. A line over `limit` on its own is cut, and
+    a blank text is left out, since Discord refuses a blank message."""
     texts: list[str] = []
     for whole_line in lines:
         line = cut(whole_line, limit)
@@ -37,7 +38,7 @@ def split_lines(lines: Iterable[str], limit: int = MESSAGE_LIMIT) -> list[str]:
             texts[-1] += f"\n{line}"
         else:
             texts.append(line)
-    return texts
+    return [text for text in texts if text.strip()]
 
 
 def link_value(name: str, url: str) -> str:
