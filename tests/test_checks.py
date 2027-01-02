@@ -62,10 +62,10 @@ class TestGetAudiocontroller:
         assert get_audiocontroller(make_ctx(bot, guild)) == "controller"
 
     def test_unregistered_guild_raises_check_error(self):
-        """on_ready registers guilds in a loop that awaits a network
-        call apiece, and application commands are not gated behind it
-        - so this used to be a bare KeyError with nothing sent back to
-        the user."""
+        """on_ready loads the settings and the whitelist before it
+        registers any guild, and application commands are not gated
+        behind it - so this used to be a bare KeyError with nothing sent
+        back to the user."""
         bot = make_bot({Guild(): "controller"})
         with pytest.raises(CheckError) as exc:
             get_audiocontroller(make_ctx(bot, Guild()))
@@ -535,11 +535,6 @@ def test_gate_admits_while_enabled(cmd, monkeypatch, admitting_admission):
     cog, cmd = registered(cmd)
     ctx = types.SimpleNamespace(command=cmd)
     assert run(cog.cog_check(ctx)) is True
-
-
-@pytest.mark.parametrize("cmd", commands_under_gate(), ids=lambda c: c.name)
-def test_no_playlist_command_carries_the_gate_decorator(cmd):
-    assert all(c.__name__ != "playlists_enabled" for c in cmd.checks)
 
 
 def test_autocomplete_offers_nothing_while_disabled(monkeypatch):

@@ -1,9 +1,9 @@
 """The suite's generic shared helpers: the bounded `run(coro)`,
-`FakeClock`, `plain_song`, `utf16_units`, `REPO_ROOT`, `COOKIES_HEADING` and
-the four import-reading helpers `imported_names`, `imported_roots`,
-`type_checking_imports` and `attribute_names`. `dockerfile_commands` (the
-Dockerfile reader) and `shell_commands` (the shell-command splitter) are
-readers, not import-reading helpers."""
+`Hold`, `FakeClock`, `plain_song`, `utf16_units`, `REPO_ROOT`,
+`COOKIES_HEADING` and the four import-reading helpers `imported_names`,
+`imported_roots`, `type_checking_imports` and `attribute_names`.
+`dockerfile_commands` (the Dockerfile reader) and `shell_commands` (the
+shell-command splitter) are readers, not import-reading helpers."""
 
 import ast
 import asyncio
@@ -40,6 +40,19 @@ def plain_song(title="a"):
 def utf16_units(text):
     """The text's length as Discord's limits count it."""
     return len(text.encode("utf-16-le")) // 2
+
+
+class Hold:
+    """An async callable that holds its caller: a call sets `entered`,
+    then waits for `release`. It takes and ignores any arguments."""
+
+    def __init__(self):
+        self.entered = asyncio.Event()
+        self.release = asyncio.Event()
+
+    async def __call__(self, *args, **kwargs):
+        self.entered.set()
+        await self.release.wait()
 
 
 class FakeClock:
