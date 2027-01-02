@@ -41,13 +41,18 @@ class _Hop(InfoExtractor):
         }
 
 
-def install_hop(monkeypatch, hop_extractor, url):
-    """Install a downloader with `DiscordAttachmentsIE` and
-    `hop_extractor`, routing `url` to the hop and any other to
-    `DiscordAttachmentsIE`."""
+def _hop_downloader(hop_extractor):
+    """A real downloader with `DiscordAttachmentsIE` and
+    `hop_extractor`."""
     ydl = loader._new_downloader()
     ydl.add_info_extractor(extractor.DiscordAttachmentsIE())
     ydl.add_info_extractor(hop_extractor())
+    return ydl
+
+
+def install_hop(monkeypatch, ydl, hop_extractor, url):
+    """Install `ydl` as the loader's downloader, routing `url` to
+    `hop_extractor` and any other to `DiscordAttachmentsIE`."""
     monkeypatch.setattr(loader, "_downloader", ydl)
     monkeypatch.setattr(
         loader,
@@ -58,10 +63,15 @@ def install_hop(monkeypatch, hop_extractor, url):
     )
 
 
+@pytest.fixture(scope="module")
+def shared_downloader():
+    return _hop_downloader(_Hop)
+
+
 @pytest.fixture
-def client(monkeypatch, worker_loop):
+def client(monkeypatch, worker_loop, shared_downloader):
     install_fake_discord_client(monkeypatch)
-    install_hop(monkeypatch, _Hop, HOP)
+    install_hop(monkeypatch, shared_downloader, _Hop, HOP)
     _Hop.target = LINK
     _Hop.kind = "url"
 
@@ -128,7 +138,9 @@ def test_a_checked_tracks_hop_to_a_different_link_fails_without_a_fetch(
         IE_NAME = "fakelinkhop"
         target = OTHER
 
-    install_hop(monkeypatch, LinkHop, LINK)
+    # its own downloader: a fake extractor matching a real message link
+    # must never be registered on the one the other tests share
+    install_hop(monkeypatch, _hop_downloader(LinkHop), LinkHop, LINK)
     with pytest.raises(SongError) as info:
         loader._load_song(gated_track(LINK))
     assert _code(info) == config.SONGINFO_ERROR
