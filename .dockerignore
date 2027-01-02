@@ -14,7 +14,7 @@
 .env
 config/cookies/*
 
-# Runtime data - the live guild settings DB and the pickled playlists
+# Runtime data - the live guild settings DB and the queue backups
 # are the host's, not the image's. Both are bind-mounted or volumed in
 # by docker-compose.yaml at run time.
 settings.db
