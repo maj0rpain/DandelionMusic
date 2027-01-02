@@ -1,7 +1,7 @@
 """Importing musicbot changes no process-global state; the loader's
 process-wide setup happens only through its explicit init()/shutdown().
 
-The checks read their values from four probes, each run in fresh
+The checks read their values from five probes, each run in fresh
 interpreters of its own, so modules a previous test imported - and state a
 previous test set up - cannot hide what a bare import does.
 """
@@ -105,11 +105,11 @@ def worker_state_is_set():
 def worker_stdio_is_wrapped():
     import sys
 
-    from musicbot import utils
+    from musicbot import stdio
 
     return {
-        "stdout": isinstance(sys.stdout, utils.OutputWrapper),
-        "stderr": isinstance(sys.stderr, utils.OutputWrapper),
+        "stdout": isinstance(sys.stdout, stdio.OutputWrapper),
+        "stderr": isinstance(sys.stderr, stdio.OutputWrapper),
     }
 
 
@@ -301,22 +301,38 @@ import runpy
 import sys
 import warnings
 
-from musicbot import utils
+from musicbot import dependencies, stdio
 from musicbot.bot import MusicBot
 
-# a wrapped key left None: run was never reached
-seen = {"raised": None, "stdout_wrapped": None, "stderr_wrapped": None}
+dependency_probes = []
+# a key other than raised left None: run was never reached
+seen = {
+    "raised": None,
+    "wrapped_at_run": None,
+    "dependency_probes_before_run": None,
+}
+
+
+def wrapped_streams():
+    return {
+        "stdout": isinstance(sys.stdout, stdio.OutputWrapper),
+        "stderr": isinstance(sys.stderr, stdio.OutputWrapper),
+    }
+
+
+def record_dependency_probe():
+    dependency_probes.append(wrapped_streams())
 
 
 def run_without_connecting(self, *args, **kwargs):
     # by now discord.py would build its logging handler on sys.stderr
-    seen["stdout_wrapped"] = isinstance(sys.stdout, utils.OutputWrapper)
-    seen["stderr_wrapped"] = isinstance(sys.stderr, utils.OutputWrapper)
+    seen["wrapped_at_run"] = wrapped_streams()
+    seen["dependency_probes_before_run"] = list(dependency_probes)
 
 
 # the network and the ffmpeg binary are the boundaries stubbed here
 MusicBot.run = run_without_connecting
-utils.check_dependencies = lambda: None
+dependencies.check_dependencies = record_dependency_probe
 # on 3.13 a loop-needing call with no current loop only warns; 3.14
 # raises, so a warning here is the 3.14 crash
 with warnings.catch_warnings():
@@ -330,6 +346,25 @@ with warnings.catch_warnings():
     except Exception as e:
         seen["raised"] = f"{type(e).__name__}: {e}"
 print(json.dumps(seen))
+"""
+
+
+ASSET_PROBE = """
+import json
+import sys
+
+sys.argv[0] = {argv0!r}
+
+import musicbot
+
+already_imported = "musicbot.audiocontroller" in sys.modules
+
+from musicbot.audiocontroller import asset
+
+print(json.dumps({{
+    "controller_already_imported": already_imported,
+    "asset": asset("disconnect.mp3"),
+}}))
 """
 
 
@@ -440,10 +475,32 @@ def test_importing_musicbot_leaves_the_spawn_process_class_alone(
 def test_entrypoint_wraps_stdout_and_stderr_before_running_the_bot(
     entrypoint,
 ):
-    assert (entrypoint["stdout_wrapped"], entrypoint["stderr_wrapped"]) == (
-        True,
-        True,
+    assert entrypoint["wrapped_at_run"] == {"stdout": True, "stderr": True}
+
+
+def test_entrypoint_probes_dependencies_on_wrapped_streams_before_running(
+    entrypoint,
+):
+    assert entrypoint["dependency_probes_before_run"] == [
+        {"stdout": True, "stderr": True}
+    ]
+
+
+@pytest.mark.parametrize(
+    "argv0",
+    ["-m", str(REPO_ROOT / "musicbot" / "__main__.py")],
+    ids=["-m", "__main__.py"],
+)
+def test_the_asset_path_is_the_repository_file_whatever_argv0_is(
+    tmp_path, argv0
+):
+    observed = _observed(
+        _run_in_fresh_interpreter(tmp_path, ASSET_PROBE.format(argv0=argv0))
     )
+    assert observed["controller_already_imported"] is False
+    disconnect_sound = REPO_ROOT / "assets" / "disconnect.mp3"
+    assert disconnect_sound.is_file()
+    assert Path(observed["asset"]) == disconnect_sound
 
 
 def test_music_bot_can_be_built_with_no_current_event_loop(entrypoint):

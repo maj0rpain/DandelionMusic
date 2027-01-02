@@ -14,10 +14,9 @@ from dataclasses import dataclass
 import discord
 
 from musicbot import admission
-from musicbot.admission import RequestKind
+from musicbot.admission import CheckError, RequestKind, joining_command
 from musicbot.player_panel import PlayerPanel
 from musicbot.sessions import GuildSessions
-from musicbot.utils import CheckError, joining_command
 from helpers import run
 
 
