@@ -1,7 +1,7 @@
 """The Suno extractor turns a failed page fetch into a named DownloadError.
 
-`linkutils.get_soup` is patched to time out; the extractor runs on the
-worker loop the loader would give it.
+`linkutils.get_soup` is patched to time out; the extractor runs on a
+started worker context.
 """
 
 import asyncio

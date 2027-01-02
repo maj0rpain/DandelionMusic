@@ -4,8 +4,7 @@ role, and never runs admission."""
 
 import pytest
 
-from musicbot.admission import RequestKind
-from musicbot.utils import owner_check
+from musicbot.admission import RequestKind, owner_check
 from discord_fakes import real_music_bot, situation
 from helpers import run
 

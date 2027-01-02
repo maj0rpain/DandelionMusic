@@ -4,7 +4,9 @@ writing and reading, and the migration of its legacy format.
 
 The file is a versioned JSON record. `host` and `loop` are stored by
 enum member name, as the loop mode's values come from the language
-file. Every key is always written, so a null is an ordinary value.
+file. Every key is always written, so a null is an ordinary value. Only
+a song's `checked_track` may be absent, in a file written before songs
+kept one: it then reads as none.
 
 The legacy format is the pickled `Playlist` itself. It is read only
 while a guild has no JSON file, and removed once that is written."""
@@ -24,6 +26,7 @@ from types import NoneType
 from typing import Optional, Sequence
 from weakref import WeakValueDictionary
 
+from musicbot.message_link import CheckedTrack, restored_track
 from musicbot.playlist import LoopMode, Playlist
 from musicbot.playlists import PlaylistRef, SavedEntry
 from musicbot.song import Song
@@ -227,6 +230,7 @@ def _song_record(song: Song) -> dict:
         "extracted_at": None if stamp is None else stamp.isoformat(),
         # by reference: it is assigned whole, never changed in place
         "download_info": song.download_info,
+        "checked_track": _checked_record(song.checked_track),
     }
 
 
@@ -238,6 +242,12 @@ def _entry_record(entry: Optional[SavedEntry]) -> Optional[dict]:
         "name": entry.ref.name,
         "url": entry.url,
     }
+
+
+def _checked_record(checked: Optional[CheckedTrack]) -> Optional[dict]:
+    if checked is None:
+        return None
+    return {"track": checked.track, "admitted_link": checked.admitted_link}
 
 
 def _restored(record) -> RestoredQueue:
@@ -282,6 +292,10 @@ def _restored_song(record) -> Song:
         _field(record, "extracted_at", str, NoneType)
     )
     song.download_info = _field(record, "download_info", dict, NoneType)
+    if "checked_track" in record:
+        song.checked_track = _restored_checked(
+            _field(record, "checked_track", dict, NoneType)
+        )
     return song
 
 
@@ -292,6 +306,14 @@ def _restored_entry(record: Optional[dict]) -> Optional[SavedEntry]:
         _field(record, "guild_id", str), _field(record, "name", str)
     )
     return SavedEntry(ref, _field(record, "url", str))
+
+
+def _restored_checked(record: Optional[dict]) -> Optional[CheckedTrack]:
+    if record is None:
+        return None
+    return restored_track(
+        _field(record, "track", str), _field(record, "admitted_link", str)
+    )
 
 
 def _restored_stamp(text: Optional[str]) -> Optional[datetime]:

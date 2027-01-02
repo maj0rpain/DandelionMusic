@@ -140,7 +140,7 @@ headers = {}
 # constructed and refuses to be driven from any other one, raising
 # "Timeout context manager should be used inside a task". This module
 # runs under three loops - the bot's own, in the bot's process, and
-# loader.py's private _loop, which drives the Spotify page lookups in
+# the worker context's loop, which drives the Spotify page lookups in
 # each extraction lane's worker - so a session must belong to the loop
 # that uses it.
 # Keep one session per loop instead of a single global one.
@@ -487,6 +487,12 @@ def get_ie(url: str) -> Optional[ExtractorT]:
     return None
 
 
+def has_supported_extension(name: str) -> bool:
+    """The one supported-extension rule: whether a file name or a URL's
+    path ends in one of SUPPORTED_EXTENSIONS, in any letter case."""
+    return name.lower().endswith(config.SUPPORTED_EXTENSIONS)
+
+
 def _is_search_extractor(ie: Optional[ExtractorT]) -> bool:
     """Whether ie is of yt-dlp's search-extractor family. A lazy class
     does not subclass the real base class, only its lazy stand-in."""
@@ -530,7 +536,7 @@ def identify_url(url: str) -> Union[SiteTypes, ExtractorT]:
     if ie := get_ie(url):
         return ie
 
-    if parsed.path.lower().endswith(config.SUPPORTED_EXTENSIONS):
+    if has_supported_extension(parsed.path):
         return SiteTypes.CUSTOM
 
     # If no match
