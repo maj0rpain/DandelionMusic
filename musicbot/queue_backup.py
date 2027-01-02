@@ -24,10 +24,10 @@ from types import NoneType
 from typing import Optional, Sequence
 from weakref import WeakValueDictionary
 
-from musicbot.linkutils import SiteTypes
 from musicbot.playlist import LoopMode, Playlist
 from musicbot.playlists import PlaylistRef, SavedEntry
 from musicbot.song import Song
+from musicbot.urltext import SiteTypes
 
 _VERSION = 1
 

@@ -17,12 +17,12 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from musicbot.linkutils import SiteTypes
 from musicbot.playlist import LoopMode, Playlist
 from musicbot.playlists import PlaylistRef, SavedEntry
 from musicbot.queue_backup import BackupUnreadable, QueueBackup
 from musicbot.settings import SavedPlaylist
 from musicbot.song import Song
+from musicbot.urltext import SiteTypes
 from helpers import (
     REPO_ROOT,
     assert_logged_with_traceback,
