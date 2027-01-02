@@ -164,7 +164,9 @@ async def list_names(
         SavedPlaylist.guild_id == guild_id
     )
     if prefix:
-        query = query.where(SavedPlaylist.name.startswith(prefix))
+        query = query.where(
+            SavedPlaylist.name.startswith(prefix, autoescape=True)
+        )
     async with session_factory() as session:
         return list((await session.execute(query)).scalars().all())
 
