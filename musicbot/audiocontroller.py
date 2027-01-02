@@ -608,9 +608,8 @@ class AudioController(object):
 
         The caller joins voice between the two, so this checks again:
         it refuses, starting and changing nothing, while disconnecting
-        or while the playback is not idle (a track playing or paused,
-        or a start pending), and reports NOTHING_TO_RESTORE for an
-        empty queue.
+        or unless idle (see is_idle()), and reports NOTHING_TO_RESTORE
+        for an empty queue.
 
         RESTORED means the head was handed to the voice client, or
         that the queue was taken on without it: the head was a failed
