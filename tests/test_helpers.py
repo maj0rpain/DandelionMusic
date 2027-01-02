@@ -5,11 +5,13 @@ import gc
 import types
 import weakref
 
+import discord
 import pytest
 import sqlalchemy as sa
 
 from musicbot import settings
 
+from controller_seam import FakeSource, PlaybackVoiceClient
 from db_seam import (
     FailingSessionFactory,
     in_memory_db,
@@ -232,6 +234,28 @@ def test_redirect_follower_raises_key_error_for_a_url_absent_from_a_proxy():
     follower = RedirectFollower(types.MappingProxyType({"a": "A!"}))
     with pytest.raises(KeyError):
         run(follower("b"))
+
+
+@pytest.mark.parametrize("playing", [False, True])
+def test_the_fake_voice_client_refuses_a_play_while_not_connected(playing):
+    client = PlaybackVoiceClient()
+    client.connected = False
+    client.playing = playing
+
+    with pytest.raises(discord.ClientException, match="Not connected"):
+        client.play(FakeSource())
+
+    assert client.played == []
+
+
+def test_the_connected_fake_voice_client_refuses_a_play_while_playing():
+    client = PlaybackVoiceClient()
+    client.playing = True
+
+    with pytest.raises(discord.ClientException, match="Already playing"):
+        client.play(FakeSource())
+
+    assert client.played == []
 
 
 class CountingSettings:
