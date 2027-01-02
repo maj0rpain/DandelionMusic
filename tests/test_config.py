@@ -5,6 +5,7 @@ Config is read-only now: the .env write-back that used to live here
 whitelist, which the database owns instead.
 """
 
+import os
 import re
 import shlex
 from functools import cache
@@ -725,8 +726,6 @@ def test_empty_heroku_db_changes_nothing(config_factory):
 
 
 def test_aliases_do_not_write_the_environment(config_factory):
-    import os
-
     config_factory(SECRETS_ENV + "HEROKU_DB=sqlite:///x.db\n")
     assert os.environ.get("DATABASE_URL", "") == ""
 
@@ -772,6 +771,38 @@ def test_env_sample_supported_extensions_match_the_default(config_factory):
     (line,) = re.findall(r"^SUPPORTED_EXTENSIONS=.*$", sample, re.M)
     config = config_factory(SECRETS_ENV + line + "\n")
     assert config.SUPPORTED_EXTENSIONS == Config.SUPPORTED_EXTENSIONS
+
+
+def test_env_sample_has_an_entry_for_every_option():
+    """The README says the sample describes every option."""
+    sample = (REPO_ROOT / ".env.sample").read_text("utf-8")
+    entries = set(re.findall(r"^(?:# *)?(\w+)=", sample, re.M))
+    missing = sorted(Config.as_dict().keys() - entries)
+    assert not missing, f"no .env.sample entry for {', '.join(missing)}"
+
+
+@pytest.mark.parametrize(
+    "name", ["LIBRARY_EXTENSIONS", "DISCONNECTING_MESSAGE"]
+)
+def test_env_sample_commented_example_shows_the_default(
+    config_factory, tmp_path, name
+):
+    sample = (REPO_ROOT / ".env.sample").read_text("utf-8")
+    examples = re.findall(rf"^# ({name}=.*)$", sample, re.M)
+    assert len(examples) == 1, f"{name} examples: {examples}"
+
+    config = config_factory(SECRETS_ENV + examples[0] + "\n")
+    assert name in parse_env_file(str(tmp_path / ".env"))
+    # parse_env_file ignores quoting, but python-dotenv skips a badly
+    # quoted line, and the option would then load as its default anyway.
+    assert name in os.environ
+    assert getattr(config, name) == getattr(Config, name)
+
+
+def test_env_sample_leaves_the_default_examples_commented_out():
+    active = parse_env_file(str(REPO_ROOT / ".env.sample"))
+    assert "LIBRARY_EXTENSIONS" not in active
+    assert "DISCONNECTING_MESSAGE" not in active
 
 
 def test_env_sample_does_not_point_cookie_path_at_the_placeholder():
