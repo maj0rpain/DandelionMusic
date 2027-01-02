@@ -23,7 +23,7 @@ A Discord music bot written in Python with support for Youtube, SoundCloud, Spot
   - Note: Limited to 50 playlist items without API
 * Last.fm (optional) - https://www.last.fm/api/account/create
   - API Key
-  - Only used for artist/album listener counts and tags in `d!library browse`
+  - Only used for artist/album listener counts and tags, and fallback album cover art, in `d!library browse`
 
 Obtained keys must be entered into the ```.env``` file as environment variables
 
