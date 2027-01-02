@@ -54,8 +54,10 @@ asyncio.BaseEventLoop.__init__ = count_and_construct_loop
 import musicbot
 import musicbot.loader
 import musicbot.audiocontroller
-from musicbot import linkutils, loader
+from musicbot import library, linkutils, loader
 from config import config
+
+index = library.current()
 
 print(json.dumps({
     "stdout_untouched": sys.stdout is stdout,
@@ -71,6 +73,11 @@ print(json.dumps({
     ),
     "bot_loaded": "musicbot.bot" in sys.modules,
     "env_path": config._env_path,
+    "library_index": {
+        "truthy": bool(index),
+        "root_is_none": index.root is None,
+        "generation": index.generation,
+    },
 }))
 """
 
@@ -456,6 +463,14 @@ def test_importing_musicbot_builds_no_process_pool(import_result):
 
 def test_importing_musicbot_opens_no_http_session(import_result):
     assert _observed(import_result)["sessions"] == 0
+
+
+def test_the_current_library_index_is_empty_before_any_build(import_result):
+    assert _observed(import_result)["library_index"] == {
+        "truthy": False,
+        "root_is_none": True,
+        "generation": 0,
+    }
 
 
 def test_importing_musicbot_creates_no_event_loop(import_result):

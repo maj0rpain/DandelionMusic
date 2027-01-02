@@ -1,6 +1,6 @@
 """Library fakes the library test modules share."""
 
-from musicbot.library import LibrarySong
+from musicbot.library import LibraryIndex, LibrarySong
 from musicbot.library_metadata import ExternalStats
 
 
@@ -13,6 +13,13 @@ def library_song(title, **fields) -> LibrarySong:
         if name not in ("title", "filename", "fmt"):
             fields.setdefault(name, None)
     return LibrarySong(title=title, **fields)
+
+
+def library_index(artists, root=None, generation=0) -> LibraryIndex:
+    """A LibraryIndex over a nested literal, {artist: {album: [song,
+    ...]}} with `library_song` entries; the tests' one constructor
+    call."""
+    return LibraryIndex(artists, root, generation)
 
 
 def external_stats(**fields) -> ExternalStats:
