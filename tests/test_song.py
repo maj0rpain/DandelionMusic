@@ -26,16 +26,17 @@ def test_update_with_a_yt_dlp_playlist_name_keeps_the_saved_entry():
     assert song.saved_entry == SavedEntry(PlaylistRef("123", "mix"), URL)
 
 
-def test_a_new_song_has_no_saved_entry_stamp_or_download_info():
+def test_a_new_song_has_none_of_the_fields_set_after_it_is_built():
     song = Song(SiteTypes.YT_DLP, URL)
 
     assert song.saved_entry is None
     assert song.extracted_at is None
     assert song.download_info is None
+    assert song.checked_track is None
 
 
 @pytest.mark.parametrize(
-    "name", ["saved_entry", "extracted_at", "download_info"]
+    "name", ["saved_entry", "extracted_at", "download_info", "checked_track"]
 )
 def test_the_song_class_holds_no_default_for_a_song_field(name):
     assert not hasattr(Song, name)

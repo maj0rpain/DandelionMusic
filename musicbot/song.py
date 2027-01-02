@@ -12,9 +12,10 @@ from musicbot.truncation import Truncation
 from musicbot.urltext import SiteTypes, bare_url
 
 if TYPE_CHECKING:
-    # type-only: only annotations use the name, and the loader's worker
-    # processes import this module: a runtime import would load
-    # SQLAlchemy and Alembic in each of them
+    # type-only: only annotations use the names, and the loader's worker
+    # processes import this module: a runtime import of the playlists
+    # module would load SQLAlchemy and Alembic in each of them
+    from musicbot.message_link import CheckedTrack
     from musicbot.playlists import SavedEntry
 
 
@@ -43,6 +44,9 @@ class Song:
         # the info dict `yt-dlp --load-info-json` needs to download
         # the chosen format, for a piped song
         self.download_info: Optional[dict] = None
+        # the checked track that queued this song, when it has an
+        # admitted link: what lets preload fetch its message again
+        self.checked_track: Optional[CheckedTrack] = None
 
     @property
     def duration(self) -> Optional[int]:
