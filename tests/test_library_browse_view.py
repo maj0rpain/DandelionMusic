@@ -15,6 +15,7 @@ pytest-asyncio.
 """
 
 import asyncio
+from pathlib import Path
 from types import SimpleNamespace
 from typing import NamedTuple, Optional
 
@@ -44,7 +45,7 @@ from discord_fakes import (
     http_error,
     make_bot,
 )
-from helpers import attribute_names, imported_names, run
+from helpers import run
 from library_fakes import external_stats, library_index, library_song
 
 INDEX = library_index(
@@ -596,7 +597,7 @@ def test_select_click_during_enrichment_edit_is_accepted(monkeypatch):
 def test_queue_click_during_enrichment_edit_queues_the_level(monkeypatch):
     queued = []
 
-    async def queue_songs(interaction, triples, source):
+    async def queue_songs(interaction, index, triples, source):
         await interaction.response.defer()
         queued.extend(triples)
 
@@ -781,7 +782,7 @@ def test_component_from_an_earlier_scope_is_acknowledged_and_ignored(
 ):
     queued = []
 
-    async def queue_songs(interaction, triples, source):
+    async def queue_songs(interaction, index, triples, source):
         queued.append(triples)
 
     monkeypatch.setattr(library_commands, "queue_songs", queue_songs)
@@ -1006,7 +1007,7 @@ def test_browse_select_keeps_99_units_and_cuts_100_with_an_ellipsis():
 def test_clicking_a_cut_song_option_queues_that_track(monkeypatch):
     queued = []
 
-    async def queue_songs(interaction, triples, source):
+    async def queue_songs(interaction, index, triples, source):
         await interaction.response.defer()
         queued.extend(triples)
 
@@ -1040,7 +1041,7 @@ def test_search_select_cuts_labels_like_the_browse_select():
         SearchResult("artist", "Short", None, None, "Short", 0.5),
     ]
     ctx = make_ctx()
-    view = LibrarySearchView(ctx, {}, "q", results)
+    view = LibrarySearchView(ctx, library_index({}), "q", results)
 
     cut, short = select_labels(view, library_commands.SearchSelect)
 
@@ -1301,7 +1302,7 @@ def test_timeout_swallows_a_failed_followup_edit():
 
 
 def test_first_message_is_drawn_from_one_frame(monkeypatch):
-    monkeypatch.setattr(library_commands.library, "get_index", lambda: INDEX)
+    monkeypatch.setattr(library_commands.library, "current", lambda: INDEX)
     sent = []
 
     async def send(**kwargs):
@@ -1351,10 +1352,8 @@ def _click_context(interaction, ctx=None):
     return ctx
 
 
-def _pick_replies(monkeypatch, missing):
-    from musicbot import admission, library
-
-    controller = _PickController({library.song_uri(*m) for m in missing})
+def _admit_to(monkeypatch, controller):
+    """Admits every click, straight to `controller`."""
 
     async def check(ctx, kind):
         async def enter():
@@ -1362,7 +1361,15 @@ def _pick_replies(monkeypatch, missing):
 
         return SimpleNamespace(enter=enter)
 
-    monkeypatch.setattr(admission, "check", check)
+    monkeypatch.setattr(library_commands.admission, "check", check)
+
+
+def _pick_replies(monkeypatch, missing):
+    index = library_index({}, root=Path("/library").absolute())
+    _admit_to(
+        monkeypatch,
+        _PickController({index.path(*m).as_uri() for m in missing}),
+    )
     replies = []
     interaction = SimpleNamespace(
         response=SimpleNamespace(is_done=lambda: True, send_message=None),
@@ -1372,7 +1379,7 @@ def _pick_replies(monkeypatch, missing):
     )
     _click_context(interaction)
     triples = [("A", "B", "x.mp3"), ("A", "B", "y.mp3")]
-    run(library_commands.queue_songs(interaction, triples, "browse"))
+    run(library_commands.queue_songs(interaction, index, triples, "browse"))
     return replies
 
 
@@ -1391,20 +1398,12 @@ def test_a_library_pick_names_the_skipped_files_by_filename(monkeypatch):
 
 
 def _silent_pick(monkeypatch, interaction):
-    from musicbot import admission
-
-    async def check(ctx, kind):
-        async def enter():
-            return LibraryController("c")
-
-        return SimpleNamespace(enter=enter)
-
-    monkeypatch.setattr(admission, "check", check)
+    _admit_to(monkeypatch, LibraryController("c"))
     monkeypatch.setattr(library_commands, "render", lambda *a, **k: None)
     _click_context(interaction)
     run(
         library_commands.queue_songs(
-            interaction, [("A", "B", "x.mp3")], "browse"
+            interaction, INDEX, [("A", "B", "x.mp3")], "browse"
         )
     )
 
@@ -1426,13 +1425,72 @@ def test_a_library_pick_is_admitted_on_the_clicks_own_context(monkeypatch):
     monkeypatch.setattr(library_commands, "render", lambda *a, **k: None)
     click = ClickInteraction()
     clicks_ctx = _click_context(click)
-    run(library_commands.queue_songs(click, [("A", "B", "x.mp3")], "browse"))
+    run(
+        library_commands.queue_songs(
+            click, INDEX, [("A", "B", "x.mp3")], "browse"
+        )
+    )
     assert seen == [clicks_ctx]
 
 
-def test_the_library_command_module_does_not_know_song_uri():
-    assert "library.song_uri" not in attribute_names(library_commands)
-    assert "musicbot.library.song_uri" not in imported_names(library_commands)
+def test_the_library_command_module_does_not_build_a_uri():
+    # the source text, not attribute_names(): that helper misses an
+    # attribute of a call, as in index.path(...).as_uri()
+    source = Path(library_commands.__file__).read_text(encoding="utf-8")
+    assert "as_uri" not in source
+
+
+def _indexes_under_two_roots(tmp_path):
+    """The same library built under `old`, then under `new`."""
+    artists = {"A": {"B": [library_song("t")]}}
+    return (
+        library_index(artists, root=tmp_path / "old"),
+        library_index(artists, root=tmp_path / "new", generation=1),
+    )
+
+
+def _queued_uris(monkeypatch, pick):
+    """The URIs the controller is handed when `pick(click)` picks."""
+    controller = LibraryController("c")
+    _admit_to(monkeypatch, controller)
+    click = ClickInteraction()
+    _click_context(click)
+    run(pick(click))
+    (tracks,) = controller.queued
+    return [track.uri for track in tracks]
+
+
+def test_a_browse_pick_names_the_file_under_the_views_own_root(
+    monkeypatch, tmp_path
+):
+    held, newer = _indexes_under_two_roots(tmp_path)
+    monkeypatch.setattr(library_commands.library, "current", lambda: newer)
+
+    async def pick(click):
+        view = make_view(held)
+        view.session.descend("A")
+        view.session.descend("B")
+        await view.descend(click, "t.flac", "t")
+
+    assert _queued_uris(monkeypatch, pick) == [
+        (tmp_path / "old" / "A" / "B" / "t.flac").as_uri()
+    ]
+
+
+def test_a_search_pick_names_the_file_under_the_views_own_root(
+    monkeypatch, tmp_path
+):
+    held, newer = _indexes_under_two_roots(tmp_path)
+    monkeypatch.setattr(library_commands.library, "current", lambda: newer)
+    result = SearchResult("song", "A", "B", "t.flac", "t", 1.0)
+
+    async def pick(click):
+        view = LibrarySearchView(make_ctx(), held, "t", [result])
+        await view.queue_result(click, result)
+
+    assert _queued_uris(monkeypatch, pick) == [
+        (tmp_path / "old" / "A" / "B" / "t.flac").as_uri()
+    ]
 
 
 def test_a_library_pick_with_no_reply_deletes_its_placeholder(monkeypatch):
@@ -1459,11 +1517,11 @@ def test_a_library_pick_that_loads_everything_reports_the_count(monkeypatch):
     ]
 
 
-def test_enrichment_is_resolved_on_the_views_snapshot_not_the_librarys(
+def test_enrichment_is_resolved_on_the_views_index_not_the_current_one(
     monkeypatch,
 ):
     other = library_index({"Elsewhere": {"Album": [library_song("Song")]}})
-    monkeypatch.setattr(library_commands.library, "get_index", lambda: other)
+    monkeypatch.setattr(library_commands.library, "current", lambda: other)
 
     async def scenario():
         view = make_view()
@@ -1491,7 +1549,7 @@ def test_open_returns_the_frame_the_items_were_built_from():
 def test_queue_level_click_queues_the_level_with_its_source(monkeypatch):
     queued = []
 
-    async def queue_songs(interaction, triples, source):
+    async def queue_songs(interaction, index, triples, source):
         await interaction.response.defer()
         queued.append((source, sorted(f for _, _, f in triples)))
 

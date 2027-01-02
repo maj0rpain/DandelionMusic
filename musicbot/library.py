@@ -681,16 +681,19 @@ def library_root() -> Path:
 
 
 class LocalTrack(NamedTuple):
-    """A library track handed to the controller: the `song_uri` it
-    loads by and the name it is reported by when it cannot be loaded."""
+    """A library track handed to the controller: the URI it loads by
+    and the name it is reported by when it cannot be loaded."""
 
     uri: str
     name: str
 
     @classmethod
-    def of(cls, artist: str, album: str, filename: str) -> "LocalTrack":
-        """The track for an (artist, album, filename) triple."""
-        return cls(song_uri(artist, album, filename), filename)
+    def of(
+        cls, index: LibraryIndex, artist: str, album: str, filename: str
+    ) -> "LocalTrack":
+        """The track for an (artist, album, filename) triple taken from
+        `index`, under that index's root."""
+        return cls(index.path(artist, album, filename).as_uri(), filename)
 
 
 def library_path_from_uri(uri: str, root: PurePath) -> Optional[PurePath]:

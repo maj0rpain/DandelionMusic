@@ -162,9 +162,11 @@ class QueueLevelButton(_BrowseItem, discord.ui.Button):
         )
 
 
-async def queue_songs(interaction, triples, source: str) -> None:
-    """Queues (artist, album, filename) triples and reports the
-    result ephemerally. Shared by the browser and the search results -
+async def queue_songs(
+    interaction, index: library.LibraryIndex, triples, source: str
+) -> None:
+    """Queues (artist, album, filename) triples of `index` and reports
+    the result ephemerally. Shared by the browser and the search results -
     the browser always works within one artist, but a search hit list
     spans several, so the artist travels with each song rather than
     being read off the view.
@@ -210,7 +212,7 @@ async def queue_songs(interaction, triples, source: str) -> None:
         ctx, controller = await admit_click(
             interaction, admission.RequestKind.PICK
         )
-        tracks = [library.LocalTrack.of(*triple) for triple in triples]
+        tracks = [library.LocalTrack.of(index, *triple) for triple in triples]
         outcome = await controller.process_local_tracks(
             tracks, source, user=ctx.author
         )
@@ -230,15 +232,15 @@ async def queue_songs(interaction, triples, source: str) -> None:
 
 
 class LibraryView(OwnedView):
-    """An OwnedView over one library index snapshot, with a
+    """An OwnedView over one library index, with a
     double-click guard (`_busy`) for the browser's slow redraws.
     Ownership, timeout and message refresh come from OwnedView."""
 
     def __init__(self, ctx, index: library.LibraryIndex):
         super().__init__(ctx, timeout=300)
-        # the snapshot this view was built from: a `d!library refresh`
+        # the index this view was opened with: a `d!library refresh`
         # landing mid-session must not change what the already-shown
-        # entries point at
+        # entries point at, nor the root a pick's path resolves under
         self.index = index
         # the double-click guard: while it is held, interaction_check()
         # refuses new clicks. discord.py dispatches every click in its
@@ -300,7 +302,7 @@ class LibraryView(OwnedView):
         second click while the batch is still loading would queue the
         same album or discography twice over."""
         with self.busy():
-            await queue_songs(interaction, triples, source)
+            await queue_songs(interaction, self.index, triples, source)
 
 
 class LibraryBrowseView(LibraryView):
@@ -685,12 +687,10 @@ class LibrarySearchView(LibraryView):
         # No dispatch on result.kind: SearchResult already carries
         # exactly the path components its kind implies - album is None
         # for an artist hit, filename is set only for a song hit - so
-        # the three cases are the three tracks_for() already handles.
+        # the three cases are the three index.tracks() already handles.
         await self.queue(
             interaction,
-            library.tracks_for(
-                self.index, result.artist, result.album, result.filename
-            ),
+            self.index.tracks(result.artist, result.album, result.filename),
             source,
         )
 
@@ -755,7 +755,7 @@ class Library(commands.Cog):
     async def _library_refresh(self, ctx):
         await ctx.defer()
         index = await library.build_index_async()
-        artists, albums, songs = library.counts(index)
+        artists, albums, songs = index.counts()
         await ctx.send(
             config.LIBRARY_REFRESHED.format(
                 artists=artists, albums=albums, songs=songs
@@ -770,7 +770,7 @@ class Library(commands.Cog):
     @app_commands.describe(query="Artist, album or song to look for")
     @joining_command
     async def _library_search(self, ctx, *, query: str):
-        index = library.get_index()
+        index = library.current()
         if not index:
             await ctx.send(config.LIBRARY_EMPTY)
             return
@@ -783,7 +783,7 @@ class Library(commands.Cog):
         # something while a big library is scored.
         async with ctx.typing(ephemeral=True):
             async with _search_lock:
-                results = await library.search_async(index, query)
+                results = await index.search_async(query)
         if not results:
             await _send_private(
                 ctx,
@@ -809,10 +809,10 @@ class Library(commands.Cog):
     @joining_command
     async def _library_browse(self, ctx):
         # taken once and handed in: called twice, a `d!lib refresh`
-        # landing between them (it replaces the module global) would
+        # landing between them (it swaps in another index) would
         # give the view a different - possibly empty - index than the
         # one that passed this check
-        index = library.get_index()
+        index = library.current()
         if not index:
             await ctx.send(config.LIBRARY_EMPTY)
             return

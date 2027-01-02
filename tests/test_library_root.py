@@ -38,7 +38,7 @@ def test_a_track_path_makes_no_resolve_call_after_build(root, monkeypatch):
     expected = root.resolve() / "A" / "B" / "t.flac"
     calls = count_resolves(monkeypatch)
     path = index.path("A", "B", "t.flac")
-    track = library.LocalTrack.of("A", "B", "t.flac")
+    track = library.LocalTrack.of(index, "A", "B", "t.flac")
     assert calls == []
     assert path == expected
     assert (track.uri, track.name) == (expected.as_uri(), "t.flac")
