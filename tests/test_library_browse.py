@@ -230,7 +230,6 @@ class TestTracks:
         c.descend("Radiohead")
         assert len(c.tracks()) == 5
         albums = album_order(c.tracks())
-        assert set(albums) == {"OK Computer", "Kid A"}
         assert albums == ["Kid A", "OK Computer"]
 
     def test_the_root_stands_for_nothing(self):
