@@ -24,6 +24,7 @@ from discord_fakes import (
     VoiceGuild,
     admission_settings,
     make_bot,
+    shared_cog,
 )
 from helpers import run
 from message_link_fakes import (
@@ -73,7 +74,7 @@ def invoke(name, controller, track=None, own_message=None):
     command = getattr(Music, name)
     _run(
         controller,
-        lambda: command.callback(Music(None), ctx, track=track),
+        lambda: command.callback(shared_cog(Music), ctx, track=track),
     )
     return sent
 
@@ -170,7 +171,9 @@ def add_song(controller, stub_loader, monkeypatch, link, channel=None):
     ctx.author = LinkMember(guild=controller.guild)
     _run(
         controller,
-        lambda: Music._playlist_add_song.callback(Music(None), ctx, "p", link),
+        lambda: Music._playlist_add_song.callback(
+            shared_cog(Music), ctx, "p", link
+        ),
     )
     return sent, saved, loads
 
