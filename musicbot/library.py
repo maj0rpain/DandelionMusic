@@ -233,9 +233,10 @@ def _score(
     load-bearing, not incidental.
 
     difflib's ratio alone under-rates a short query against a long
-    name - "computer" against "OK Computer" is only 0.63, and falls
-    further the longer the album title gets - so a hit inside the
-    candidate gets a floor of its own. An exact match scores 1.0.
+    name - "bow" against "In Rainbows" is only 0.43, under
+    _SCORE_FLOOR, and falls further the longer the album title gets -
+    so a hit inside the candidate gets a floor of its own. An exact
+    match scores 1.0.
 
     Matching a whole word outranks matching a fragment, because
     coverage alone reads a short query as a better hit the shorter the
