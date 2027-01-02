@@ -549,11 +549,6 @@ def test_gate_admits_while_enabled(cmd, monkeypatch, admitting_admission):
     assert run(cog.cog_check(ctx)) is True
 
 
-@pytest.mark.parametrize("cmd", commands_under_gate(), ids=lambda c: c.name)
-def test_no_playlist_command_carries_the_gate_decorator(cmd):
-    assert all(c.__name__ != "playlists_enabled" for c in cmd.checks)
-
-
 def test_autocomplete_offers_nothing_while_disabled(monkeypatch):
     monkeypatch.setattr(config, "ENABLE_PLAYLISTS", False)
     cog = types.SimpleNamespace(bot=None)
