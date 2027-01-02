@@ -7,10 +7,13 @@ import pytest
 
 from config import config
 
+from musicbot import song as song_module
 from musicbot.playlists import PlaylistRef, SavedEntry
 from musicbot.settings import SavedPlaylist
 from musicbot.song import LoadResult, Song
 from musicbot.urltext import SiteTypes
+
+from helpers import imported_names
 
 URL = "https://example.invalid/track"
 
@@ -208,3 +211,13 @@ def test_updating_with_a_missing_duration_keeps_the_stored_one(update):
 )
 def test_every_remote_song_but_a_custom_link_is_piped(host, piped):
     assert Song(host, "https://example.invalid/x").piped is piped
+
+
+def test_song_imports_playlists_for_type_checking_only():
+    # a relative import is reported without the `musicbot` root:
+    # `from .playlists import x` as "playlists", `from . import
+    # playlists` as ".playlists"
+    for name in imported_names(song_module, skip_type_checking=True):
+        parts = name.lstrip(".").split(".")
+        assert parts[:2] != ["musicbot", "playlists"], name
+        assert parts[0] != "playlists", name
