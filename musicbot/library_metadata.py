@@ -277,7 +277,7 @@ async def _off_loop(executor, fn, *args):
 
 
 class Enricher:
-    """The enrichment for a scope of a library snapshot, and the six
+    """The enrichment for a scope of a library index, and the six
     lookups behind it: Last.fm and Spotify for an artist and for an
     album, plus the tag read and the artwork read of the scope's
     sample file.
@@ -289,8 +289,9 @@ class Enricher:
       for Last.fm. Whether Last.fm is on is a live read of
       `config.LASTFM_API_KEY`.
 
-    An index rebuild (a change of `library.index_generation()`)
-    clears every lookup at the start of the next `get_enrichment`."""
+    `get_enrichment` first clears every lookup when the index it is
+    handed is newer than any it has seen; an older index clears
+    nothing."""
 
     def __init__(
         self,
@@ -300,7 +301,8 @@ class Enricher:
     ) -> None:
         self._spotify = spotify
         self._lastfm_session = lastfm_session
-        self._generation = library.index_generation()
+        # the highest generation seen
+        self._generation = library.current().generation
         self._lastfm_artist: CachedLookup[str, _LastfmInfo] = CachedLookup(
             self._lastfm_enabled,
             self._lastfm_artist_backend,
@@ -446,16 +448,15 @@ class Enricher:
         """What is known about a scope of `index`: None for the root
         (`artist` None) and for a scope with no sample file; otherwise
         the artist level (`album` None) or the album level."""
-        generation = library.index_generation()
-        if generation != self._generation:
+        if index.generation > self._generation:
             self.clear()
-            self._generation = generation
+            self._generation = index.generation
         if artist is None:
             return None
-        sample = library.sample_track(index, artist, album)
+        sample = index.sample(artist, album)
         if sample is None:
             return None
-        path = library.song_path(*sample)
+        path = index.path(*sample)
         if album is None:
             return await self._artist_enrichment(artist, path)
         return await self._album_enrichment(artist, album, path)
@@ -506,6 +507,6 @@ default_enricher = Enricher(
 async def get_enrichment(
     index: library.LibraryIndex, artist: Optional[str], album: Optional[str]
 ) -> Optional[Enrichment]:
-    """The enrichment for a scope of a library snapshot, from the
+    """The enrichment for a scope of a library index, from the
     default `Enricher`."""
     return await default_enricher.get_enrichment(index, artist, album)
