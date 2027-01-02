@@ -185,6 +185,13 @@ def test_dockerfile_copies_source_only_after_dependencies():
     assert early_copies == [["pyproject.toml", "uv.lock"]]
 
 
+def test_dockerfile_stops_the_container_with_sigint():
+    stop_signals = [
+        c for c in dockerfile_commands() if c.split()[0] == "STOPSIGNAL"
+    ]
+    assert stop_signals == ["STOPSIGNAL SIGINT"]
+
+
 def _image_tag(image):
     """The tag of an image reference; a digest counts as pinned."""
     if "@" in image:
@@ -318,6 +325,11 @@ def _compose_services():
 
 def test_compose_bgutil_provider_publishes_no_host_port():
     assert "ports" not in _compose_services()["bgutil-provider"]
+
+
+def test_compose_keeps_the_stop_signal_of_the_image():
+    doybot = _compose_services()["doybot"]
+    assert doybot.get("stop_signal", "SIGINT") == "SIGINT"
 
 
 def test_compose_library_mount_defaults_to_relative_music_dir():
