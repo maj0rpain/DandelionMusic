@@ -226,6 +226,9 @@ def test_reads_all_six_fields(audio_file):
         tags.genre,
         tags.year,
     ) == ("Song", "Artist", "Album", "Various", "Rock", 2007)
+    # an ASF or ID3 value object can compare equal to a str
+    for field in ("title", "artist", "album", "album_artist", "genre"):
+        assert type(getattr(tags, field)) is str
 
 
 def test_duration_is_whole_seconds_of_the_reported_length(audio_file):
@@ -255,13 +258,6 @@ def test_unparsable_year_is_none_and_keeps_other_fields(audio_file):
     tag(audio_file, {"title": "Song", "year": "soon"})
     tags = read_tags(audio_file)
     assert (tags.title, tags.year) == ("Song", None)
-
-
-def test_values_are_str_or_none(audio_file):
-    tag(audio_file, FULL)
-    tags = read_tags(audio_file)
-    for field in ("title", "artist", "album", "album_artist", "genre"):
-        assert type(getattr(tags, field)) is str
 
 
 @pytest.mark.parametrize("maker", TYPED_PICTURE_MAKERS, ids=_format_id)
