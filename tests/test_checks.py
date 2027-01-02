@@ -43,6 +43,7 @@ from discord_fakes import (
     run_command_checks,
 )
 from helpers import run
+from library_fakes import library_index
 
 
 def make_ctx(bot, guild=None, author_id=1):
@@ -329,7 +330,11 @@ def test_a_failed_join_from_the_library_says_so():
         ),
         edit_original_response=edit_original_response,
     )
-    run(queue_songs(interaction, [("A", "B", "c.mp3")], "browse"))
+    run(
+        queue_songs(
+            interaction, library_index({}), [("A", "B", "c.mp3")], "browse"
+        )
+    )
     assert replies == ["Queueing...", config.VOICE_CONNECT_FAILED]
     assert guild.events == [("connect", "a")]
 
