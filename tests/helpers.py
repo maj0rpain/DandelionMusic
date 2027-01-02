@@ -1,9 +1,10 @@
 """The suite's generic shared helpers: the bounded `run(coro)`,
 `Hold`, `FakeClock`, `plain_song`, `utf16_units`, `REPO_ROOT`,
-`COOKIES_HEADING` and the four import-reading helpers `imported_names`,
-`imported_roots`, `type_checking_imports` and `attribute_names`.
-`dockerfile_commands` (the Dockerfile reader) and `shell_commands` (the
-shell-command splitter) are readers, not import-reading helpers."""
+`COOKIES_HEADING` and the five import-reading helpers `imported_names`,
+`imported_roots`, `names_taken_from`, `type_checking_imports` and
+`attribute_names`. `dockerfile_commands` (the Dockerfile reader) and
+`shell_commands` (the shell-command splitter) are readers, not
+import-reading helpers."""
 
 import ast
 import asyncio
@@ -127,6 +128,26 @@ def imported_roots(
             module_level_only=module_level_only,
         )
     }
+
+
+def names_taken_from(module, source) -> set[str]:
+    """What the module's source takes from the module `source`, a full
+    dotted name.
+
+    Each `from source import n` gives `n`. Importing `source` itself
+    (`import source`, or `from` its package), under an alias or not,
+    gives `source`, since every name in it is then within reach.
+    """
+    taken = set()
+    for node in ast.walk(_parse_module_source(module)):
+        if isinstance(node, ast.Import):
+            taken.update(a.name for a in node.names if a.name == source)
+        elif isinstance(node, ast.ImportFrom) and node.module == source:
+            taken.update(a.name for a in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            pairs = {f"{node.module}.{a.name}" for a in node.names}
+            taken.update(pairs & {source})
+    return taken
 
 
 def type_checking_imports(module) -> list[str]:
