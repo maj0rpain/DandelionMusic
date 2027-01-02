@@ -23,6 +23,7 @@ from config import config
 from musicbot import library, loader, playlists, utils
 from musicbot.outcome import BatchReport, EnqueueOutcome, OutcomeKind
 from musicbot.song import Song
+from musicbot.linkutils import ALLOWED_EXTRACTORS
 from musicbot.urltext import ALLOWED_REMOTE_SCHEMES, SiteTypes
 from musicbot.message_link import CheckedTrack
 from musicbot.panel_snapshot import PanelSnapshot
@@ -50,6 +51,8 @@ def _start_download(download_info: dict):
             "yt_dlp",
             "--quiet",
             "--no-progress",
+            "--use-extractors",
+            ",".join(ALLOWED_EXTRACTORS),
             "--load-info-json",
             "-",
             "-o",

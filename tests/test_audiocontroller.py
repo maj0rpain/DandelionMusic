@@ -2790,6 +2790,8 @@ def test_the_download_runs_yt_dlp_with_the_info_json_on_its_stdin(
         "yt_dlp",
         "--quiet",
         "--no-progress",
+        "--use-extractors",
+        "default,-generic",
         "--load-info-json",
         "-",
         "-o",
