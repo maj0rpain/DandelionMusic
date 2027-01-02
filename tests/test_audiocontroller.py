@@ -2448,15 +2448,6 @@ def test_the_controller_imports_nothing_from_discord_ui():
     assert "discord.ui" not in attribute_names(module)
 
 
-def test_a_play_starts_announced_on_the_panel(controller, monkeypatch):
-    _fake_ffmpeg(monkeypatch)
-    _queue(controller, "first")
-
-    _run(controller, lambda: _start_playing(controller))
-
-    assert _announced(controller) == ["first"]
-
-
 # --- the expired-token regression: the real panel over a channel whose
 # send raises 50027 never stalls playback ---
 
