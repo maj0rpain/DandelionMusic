@@ -28,6 +28,7 @@ from helpers import (
     dockerfile_commands,
     imported_names,
     imported_roots,
+    names_taken_from,
     run,
     shell_commands,
     type_checking_imports,
@@ -117,6 +118,27 @@ def test_a_dotted_type_checking_test_is_recognised_by_neither(tmp_path):
     module = module_of(tmp_path, source)
     assert "seen" in imported_names(module, skip_type_checking=True)
     assert type_checking_imports(module) == []
+
+
+def test_names_taken_from_a_module_are_only_that_modules_names(tmp_path):
+    module = module_of(
+        tmp_path, "from a.b import c, d as e\nfrom a import x\n"
+    )
+    assert names_taken_from(module, "a.b") == {"c", "d"}
+
+
+@pytest.mark.parametrize(
+    "whole",
+    [
+        "from a import b",
+        "from a import b as x",
+        "import a.b",
+        "import a.b as x",
+    ],
+)
+def test_taking_a_whole_module_gives_its_own_name(tmp_path, whole):
+    module = module_of(tmp_path, f"from a.b import c\n{whole}\n")
+    assert names_taken_from(module, "a.b") == {"c", "a.b"}
 
 
 def test_attribute_names_are_name_dot_attr_pairs(tmp_path):
