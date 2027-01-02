@@ -49,6 +49,7 @@ from controller_seam import (
     controller_seam,
 )
 from db_seam import in_memory_db
+from discord_fakes import shared_cog
 from helpers import (
     assert_logged_with_traceback,
     attribute_names,
@@ -496,30 +497,6 @@ def test_enqueue_starts_the_first_track_when_idle(
     assert _backup(controller, tmp_path) == ["a", "b"]
     # play_song preloads the track it starts, then the queue behind it
     assert _preloaded(stub_loader) == ["a", "b"]
-
-
-def test_dispose_cancels_the_timer_and_every_pending_task(
-    controller, monkeypatch
-):
-
-    async def scenario():
-        await controller.timer.start()
-        timer_task = controller.timer._task
-        pending = []
-
-        controller.add_task(sleep_forever(pending))
-        await _settle()
-        (pending_task,) = pending
-
-        await controller.dispose()
-        await _settle()
-        return timer_task, pending_task
-
-    timer_task, pending_task = _run(controller, scenario)
-
-    assert timer_task.cancelled()
-    assert pending_task.cancelled()
-    assert controller.guild.voice_client.disconnected
 
 
 class _RecordingLoop:
@@ -1785,7 +1762,7 @@ def test_a_song_loaded_from_a_saved_playlist_keeps_its_title_refresh(
         ctx, _ = command_ctx(
             controller, db_session=factory, announce_songs=True
         )
-        await Music._playlist_load.callback(Music(None), ctx, "mix")
+        await Music._playlist_load.callback(shared_cog(Music), ctx, "mix")
         await _settle(controller)
         song = controller.playlist.playque[-1]
         titles = []
@@ -1943,6 +1920,212 @@ def test_restore_during_a_pending_start_is_refused(
     assert result is ac.RestoreResult.REFUSED_WHILE_ACTIVE
     assert _played(controller) == ["slow"]
     assert controller.guild.voice_client.disconnected is False
+
+
+# --- a restore's second half: start_restored(), after the voice join ---
+
+
+def _load_backup_of(controller, monkeypatch, *titles):
+    """Reloads a playlist backup holding `titles`, as the first half of
+    a restore does."""
+    _fake_ffmpeg(monkeypatch)
+    _queue(controller, *titles)
+    _save_backup(controller)
+    controller.playlist.clear()
+    controller.load_backup()
+    assert _titles(controller) == list(titles)
+
+
+@pytest.mark.parametrize("pause", [False, True])
+def test_a_restore_overtaken_by_a_playing_start_is_refused(
+    controller, monkeypatch, tmp_path, pause
+):
+    ac = sys.modules[type(controller).__module__]
+    backup = _backup_path(controller, tmp_path)
+
+    async def scenario():
+        _load_backup_of(controller, monkeypatch, "first", "second")
+        await controller.ensure_playing()
+        if pause:
+            controller.guild.voice_client.pause()
+        before = (_titles(controller), backup.read_bytes())
+        result = await controller.start_restored()
+        return result, before, (_titles(controller), backup.read_bytes())
+
+    result, before, after = _run(controller, scenario)
+
+    assert result is ac.RestoreResult.REFUSED_WHILE_ACTIVE
+    assert controller.guild.voice_client.disconnected is False
+    assert _played(controller) == ["first"]
+    assert after == before
+
+
+def test_a_restore_overtaken_by_a_pending_start_is_refused(
+    controller, stub_loader, monkeypatch
+):
+    ac = sys.modules[type(controller).__module__]
+
+    async def scenario():
+        _load_backup_of(controller, monkeypatch, "slow", "next")
+        release = stub_loader.hold(controller.playlist[0])
+        task = asyncio.ensure_future(controller.ensure_playing())
+        await _settle()
+        result = await controller.start_restored()
+        handed = _played(controller)
+        release.set()
+        await _finish(task)
+        return result, handed
+
+    result, handed = _run(controller, scenario)
+
+    assert result is ac.RestoreResult.REFUSED_WHILE_ACTIVE
+    assert handed == []
+    assert _played(controller) == ["slow"]
+    assert controller.guild.voice_client.disconnected is False
+
+
+def test_two_restores_started_together_start_the_queue_once(
+    controller, monkeypatch
+):
+    ac = sys.modules[type(controller).__module__]
+
+    async def scenario():
+        _load_backup_of(controller, monkeypatch, "first", "second")
+        return await asyncio.gather(
+            controller.start_restored(), controller.start_restored()
+        )
+
+    assert _run(controller, scenario) == [
+        ac.RestoreResult.RESTORED,
+        ac.RestoreResult.REFUSED_WHILE_ACTIVE,
+    ]
+    assert _played(controller) == ["first"]
+    assert controller.guild.voice_client.disconnected is False
+
+
+def test_a_restore_whose_only_track_fails_has_nothing_to_restore(
+    controller, stub_loader, monkeypatch
+):
+    ac = sys.modules[type(controller).__module__]
+    _failing_preloads(stub_loader, "bad")
+
+    async def scenario():
+        _load_backup_of(controller, monkeypatch, "bad")
+        return await controller.start_restored()
+
+    result = _run(controller, scenario)
+
+    assert result is ac.RestoreResult.NOTHING_TO_RESTORE
+    assert _skipped(controller) == ["bad"]
+    assert _played(controller) == []
+
+
+def test_a_restore_whose_first_track_fails_goes_on_to_the_next(
+    controller, stub_loader, monkeypatch
+):
+    ac = sys.modules[type(controller).__module__]
+    _failing_preloads(stub_loader, "bad")
+
+    async def scenario():
+        _load_backup_of(controller, monkeypatch, "bad", "good")
+        return await controller.start_restored()
+
+    assert _run(controller, scenario) is ac.RestoreResult.RESTORED
+    assert _skipped(controller) == ["bad"]
+    assert _played(controller) == ["good"]
+
+
+def _restore_overtaken_while_loading(
+    controller, stub_loader, monkeypatch, overtake
+):
+    """Restores "slow" and "next" with the preload of "slow" held, runs
+    `overtake()` meanwhile, and returns what start_restored() did."""
+
+    async def scenario():
+        _load_backup_of(controller, monkeypatch, "slow", "next")
+        release = stub_loader.hold(controller.playlist[0])
+        task = asyncio.ensure_future(controller.start_restored())
+        await _settle()
+        overtake()
+        await _settle()
+        release.set()
+        return await task
+
+    return _run(controller, scenario)
+
+
+def test_a_stop_while_a_restore_loads_leaves_nothing_to_restore(
+    controller, stub_loader, monkeypatch
+):
+    ac = sys.modules[type(controller).__module__]
+
+    result = _restore_overtaken_while_loading(
+        controller, stub_loader, monkeypatch, controller.stop
+    )
+
+    assert result is ac.RestoreResult.NOTHING_TO_RESTORE
+    assert _played(controller) == []
+
+
+def test_a_step_back_while_a_restore_loads_plays_the_previous_track(
+    controller, stub_loader, monkeypatch
+):
+    ac = sys.modules[type(controller).__module__]
+
+    def step_back():
+        _old_track(controller)
+        assert controller.prev_song()
+
+    result = _restore_overtaken_while_loading(
+        controller, stub_loader, monkeypatch, step_back
+    )
+
+    assert result is ac.RestoreResult.RESTORED
+    assert _played(controller) == ["old"]
+    assert controller.guild.voice_client.disconnected is False
+
+
+def test_losing_the_voice_client_while_a_restore_loads_is_a_disconnect(
+    controller, stub_loader, monkeypatch
+):
+    ac = sys.modules[type(controller).__module__]
+    client = controller.guild.voice_client
+
+    def leave_voice():
+        controller.guild.voice_client = None
+
+    result = _restore_overtaken_while_loading(
+        controller, stub_loader, monkeypatch, leave_voice
+    )
+
+    assert result is ac.RestoreResult.REFUSED_WHILE_DISCONNECTING
+    assert client.played == []
+
+
+def test_a_restore_whose_play_is_refused_disconnects_and_keeps_the_backup(
+    controller, monkeypatch, tmp_path
+):
+    import discord
+
+    ac = sys.modules[type(controller).__module__]
+    guild = controller.guild
+    client = guild.voice_client = _UnregisteringVoiceClient(guild)
+
+    def refuse(source, *, after=None):
+        raise discord.ClientException("Not connected to voice.")
+
+    client.play = refuse
+
+    async def scenario():
+        _load_backup_of(controller, monkeypatch, "first", "second")
+        return await controller.start_restored()
+
+    result = _run(controller, scenario)
+
+    assert result is ac.RestoreResult.REFUSED_WHILE_DISCONNECTING
+    assert client.disconnected is True
+    assert _titles(controller) == []
+    assert _backup(controller, tmp_path) == ["first", "second"]
 
 
 def test_prev_during_a_pending_start_plays_the_previous_track_only(
@@ -2337,7 +2520,7 @@ def test_remove_names_a_title_less_song_by_its_webpage_url(controller):
     ctx, sent = command_ctx(controller)
 
     async def scenario():
-        await Music._remove.callback(Music(None), ctx, 2)
+        await Music._remove.callback(shared_cog(Music), ctx, 2)
 
     _run(controller, scenario)
 

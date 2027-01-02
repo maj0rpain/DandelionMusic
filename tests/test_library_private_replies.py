@@ -10,7 +10,7 @@ import pytest
 
 from config import config
 from musicbot.commands import library as lc
-from discord_fakes import RecordingCtx, command_of
+from discord_fakes import RecordingCtx, command_of, shared_cog
 from helpers import run
 from library_fakes import library_index, library_song
 
@@ -43,12 +43,14 @@ INDEX = library_index({"A": {"B": [library_song("t")]}})
 
 def _search(ctx, query):
     run(
-        lc.Library._library_search.callback(lc.Library(None), ctx, query=query)
+        lc.Library._library_search.callback(
+            shared_cog(lc.Library), ctx, query=query
+        )
     )
 
 
 def _browse(ctx):
-    run(lc.Library._library_browse.callback(lc.Library(None), ctx))
+    run(lc.Library._library_browse.callback(shared_cog(lc.Library), ctx))
 
 
 def test_no_results_reply_is_private_and_mention_free(monkeypatch):
@@ -143,14 +145,14 @@ def test_refresh_replies_with_the_counts_of_the_index_it_built(monkeypatch):
     # another refresh has already swapped in a newer index
     monkeypatch.setattr(lc.library, "current", lambda: INDEX)
     ctx = RecordingCtx()
-    run(lc.Library._library_refresh.callback(lc.Library(None), ctx))
+    run(lc.Library._library_refresh.callback(shared_cog(lc.Library), ctx))
     assert ctx.sent == [
         config.LIBRARY_REFRESHED.format(artists=1, albums=2, songs=4)
     ]
 
 
 def test_bare_library_reply_names_the_non_hidden_subcommands():
-    cog = lc.Library(None)
+    cog = shared_cog(lc.Library)
     group = command_of(cog, "library")
     ctx = RecordingCtx()
     ctx.command = group

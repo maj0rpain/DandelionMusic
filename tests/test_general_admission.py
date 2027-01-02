@@ -16,6 +16,7 @@ from discord_fakes import (
     PEOPLE,
     check_error_message,
     command_of,
+    shared_cog,
     situation,
 )
 
@@ -46,7 +47,7 @@ def prepare(name, kind, **kw):
 
 def invoke(name, ctx):
     callback = getattr(General, f"_{name}").callback
-    return check_error_message(callback(General(None), ctx))
+    return check_error_message(callback(shared_cog(General), ctx))
 
 
 # reset's outsider refusal has its own test:
