@@ -1,6 +1,7 @@
 """The bot's help lists every command that is not hidden, whatever the
 member's voice state, the bot's playback state, the channel or the DJ
-role, and never runs admission."""
+role, and never runs admission. Every command's slash description fits
+Discord's limit."""
 
 import pytest
 
@@ -17,6 +18,9 @@ EXTENSIONS = [
 ]
 
 DJ_ROLE = 12345
+
+# Discord refuses a longer one when the command tree is synced
+SLASH_DESCRIPTION_LIMIT = 100
 
 ADMISSION_REFUSED_COMMANDS = {
     "play",
@@ -128,3 +132,15 @@ def test_every_owner_only_command_is_hidden(bot):
         if owner_check in c.checks and not c.hidden
     ]
     assert unhidden == []
+
+
+def test_every_slash_description_fits_discords_limit(bot):
+    commands = list(bot.tree.walk_commands())
+    assert "move" in {c.qualified_name for c in commands}
+    assert any(c.parent is not None for c in commands)
+    too_long = {
+        c.qualified_name: len(c.description)
+        for c in commands
+        if len(c.description) > SLASH_DESCRIPTION_LIMIT
+    }
+    assert not too_long, f"over {SLASH_DESCRIPTION_LIMIT}: {too_long}"
