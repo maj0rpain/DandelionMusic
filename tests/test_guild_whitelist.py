@@ -400,7 +400,25 @@ class TestShow:
     @pytest.mark.parametrize("name", [None, "show"])
     def test_lists_ids_with_the_names_of_present_guilds(self, name):
         sent, _, _ = command([LeavingGuild(10, "ten")], [11, 10], name)
-        assert sent == ["```\n10 ten\n11```"]
+        assert sent == ["```\n\u200b10 ten\n11\n```"]
+
+    @pytest.mark.parametrize("name", [None, "show"])
+    def test_a_long_whitelist_is_paged_with_every_guild_whole(self, name):
+        first_id = 100_000_000_000_000_000
+        ids = list(range(first_id, first_id + 120))
+        present = [LeavingGuild(id_, f"Guild of {id_}") for id_ in ids[::2]]
+        sent, _, _ = command(present, ids, name)
+
+        assert len(sent) > 1
+        assert all(len(message) <= 2000 for message in sent)
+        prefix, suffix = "```\n\u200b", "\n```"
+        shown = []
+        for message in sent:
+            assert message.startswith(prefix) and message.endswith(suffix)
+            page = message.removeprefix(prefix).removesuffix(suffix)
+            shown += page.split("\n")
+        names = {g.id: f" {g.name}" for g in present}
+        assert shown == [f"{id_}{names.get(id_, '')}" for id_ in ids]
 
 
 def guilds_too_many_for_one_message():

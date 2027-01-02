@@ -14,7 +14,7 @@ from musicbot import playlists
 from musicbot.commands import music
 from musicbot.commands.music import Music
 from musicbot.song import LoadResult
-from controller_helpers import command_ctx
+from controller_helpers import command_ctx, shown_playlist_pages
 from helpers import imported_names, plain_song, run
 
 
@@ -132,27 +132,29 @@ def test_playlist_commands_on_an_unreadable_playlist_reply_corrupt(
 
 
 def test_show_lists_an_untitled_entry_by_its_url(monkeypatch):
-    async def get(session_factory, ref):
-        return playlists.PlaylistContents(
-            ref, [playlists.PlaylistEntry("u", None)]
-        )
-
-    shown = []
-
-    class Paginator:
-        def __init__(self, ctx, pages):
-            shown.extend(pages)
-
-        async def send(self):
-            pass
-
-    monkeypatch.setattr(playlists, "get", get)
-    monkeypatch.setattr(music, "SimplePaginator", Paginator)
-    ctx, sent = command_ctx()
-
-    run(Music._playlist_show.callback(Music(None), ctx, "p"))
+    shown = shown_playlist_pages(monkeypatch, [("u", None)])
 
     assert "[u](u)" in shown[0].fields[0].value
+
+
+@pytest.mark.parametrize("title", [None, " \t"], ids=["none", "whitespace"])
+def test_show_names_an_untitled_entry_by_its_bare_url(monkeypatch, title):
+    shown = shown_playlist_pages(
+        monkeypatch, [("https://example.com/x", title)]
+    )
+
+    assert shown[0].fields[0].value == "[example.com/x](https://example.com/x)"
+
+
+def test_show_names_a_blank_titled_unlinkable_entry_by_its_cut_bare_url(
+    monkeypatch,
+):
+    url = "https://example.com/" + "s" * 1100
+
+    shown = shown_playlist_pages(monkeypatch, [(url, " \t")])
+
+    # 12 units of "example.com/" and the ellipsis leave 1011
+    assert shown[0].fields[0].value == "example.com/" + "s" * 1011 + "…"
 
 
 def test_the_music_cog_imports_nothing_from_the_settings_module():
