@@ -40,6 +40,10 @@ class Button(commands.Cog):
         if not button:
             return
 
+        # a click anywhere else would be refused
+        if not admission.command_channel_allows(sett, message.channel.id):
+            return
+
         emoji = utils.get_emoji(self.bot, button)
         if not emoji:
             return
