@@ -1,9 +1,9 @@
 """Importing musicbot changes no process-global state; the loader's
 process-wide setup happens only through its explicit init()/shutdown().
 
-Each check runs in a fresh interpreter, so modules a previous test
-imported - and state a previous test set up - cannot hide what a bare
-import does.
+The checks read their values from three probes, each run in its own
+fresh interpreter, so modules a previous test imported - and state a
+previous test set up - cannot hide what a bare import does.
 """
 
 import json
@@ -41,7 +41,10 @@ baseline_callbacks = atexit._ncallbacks()
 import musicbot
 import musicbot.loader
 import musicbot.audiocontroller
-from musicbot import linkutils, loader
+from musicbot import library, linkutils, loader
+from config import config
+
+index = library.current()
 
 print(json.dumps({
     "stdout_untouched": sys.stdout is stdout,
@@ -55,6 +58,12 @@ print(json.dumps({
         is multiprocessing.context.SpawnProcess
     ),
     "bot_loaded": "musicbot.bot" in sys.modules,
+    "env_path": config._env_path,
+    "library_index": {
+        "truthy": bool(index),
+        "root_is_none": index.root is None,
+        "generation": index.generation,
+    },
 }))
 """
 
@@ -62,8 +71,17 @@ LIFECYCLE_PROBE = """
 import asyncio
 import json
 import multiprocessing
+import os
+import time
+from concurrent.futures.process import BrokenProcessPool
+from pathlib import Path
 
+from config import config
 from musicbot import loader
+from musicbot.song import Song
+from musicbot.urltext import SiteTypes
+
+LOAD, PRELOAD = loader.Lane.LOAD, loader.Lane.PRELOAD
 
 
 def worker_state_is_set():
@@ -81,6 +99,10 @@ def worker_stdio_is_wrapped():
         "stdout": isinstance(sys.stdout, utils.OutputWrapper),
         "stderr": isinstance(sys.stderr, utils.OutputWrapper),
     }
+
+
+def env_path():
+    return config._env_path
 
 
 async def _observe_call(call):
@@ -113,6 +135,100 @@ def calls_without_worker():
     }
 
 
+# The lane scenarios hold a lane with a picklable blocker that waits on
+# a flag file. Each has its own files, so releasing one scenario's
+# blocker cannot release another's.
+
+
+def block(flag, started):
+    Path(started).write_text("x")
+    deadline = time.monotonic() + 90
+    while not os.path.exists(flag) and time.monotonic() < deadline:
+        time.sleep(0.02)
+    return "released"
+
+
+def ping():
+    return os.getpid()
+
+
+def scenario_files(name):
+    return Path.cwd() / f"{name}.flag", Path.cwd() / f"{name}.started"
+
+
+async def hold(lane, flag, started):
+    task = asyncio.ensure_future(
+        loader._run_sync(lane, block, str(flag), str(started))
+    )
+    while not started.exists():
+        if task.done():
+            task.result()  # raises: the blocker never started
+        await asyncio.sleep(0.02)
+    return task
+
+
+async def kill(lane):
+    try:
+        loader._pools[lane].submit(os._exit, 1).result()
+    except BrokenProcessPool:
+        return True
+    return False
+
+
+def other(lane):
+    return PRELOAD if lane == LOAD else LOAD
+
+
+async def preload_while_load_held():
+    flag, started = scenario_files("load_held")
+    try:
+        blocker = await hold(LOAD, flag, started)
+        song = Song(SiteTypes.YT_DLP, "https://example.invalid/a")
+        result = await asyncio.wait_for(loader.preload(song), 60)
+        probe_pid = await asyncio.wait_for(loader._run_sync(PRELOAD, ping), 60)
+        still_blocked = not blocker.done()
+    finally:
+        flag.write_text("go")
+    return {
+        "preload": result.value,
+        "probe_ran": isinstance(probe_pid, int),
+        "still_blocked": still_blocked,
+        "released": await asyncio.wait_for(blocker, 60),
+    }
+
+
+async def kill_while_other_held(killed):
+    held = other(killed)
+    flag, started = scenario_files(f"{killed}_killed")
+    try:
+        blocker = await hold(held, flag, started)
+        broke = await kill(killed)
+        killed_next = await asyncio.wait_for(
+            loader._run_sync(killed, ping), 60
+        )
+        other_blocked = not blocker.done()
+    finally:
+        flag.write_text("go")
+    return {
+        "broke": broke,
+        "killed_next_ok": isinstance(killed_next, int),
+        "in_flight_untouched": other_blocked,
+        "in_flight_result": await asyncio.wait_for(blocker, 60),
+        "other_next_ok": isinstance(
+            await asyncio.wait_for(loader._run_sync(held, ping), 60), int
+        ),
+    }
+
+
+def observe_scenario(scenario):
+    # recorded, not raised: the lifecycle reads and the other scenarios
+    # still report their own results
+    try:
+        return {"raised": None, **asyncio.run(scenario)}
+    except Exception as e:
+        return {"raised": f"{type(e).__name__}: {e}"}
+
+
 if __name__ == "__main__":
     before_init = calls_without_worker()
     loader.shutdown()  # safe without a prior init()
@@ -131,12 +247,19 @@ if __name__ == "__main__":
         if all(w == worker_stdios[0] for w in worker_stdios)
         else worker_stdios
     )
+    worker_env_paths = {
+        lane.value: loader._pools[lane].submit(env_path).result()
+        for lane in loader.Lane
+    }
     children_after_init = len(multiprocessing.active_children())
     loader.init()
     children_after_second_init = len(multiprocessing.active_children())
     run_sync_reaches_worker = asyncio.run(
         loader._run_sync(loader.Lane.PRELOAD, worker_state_is_set)
     )
+    load_held = observe_scenario(preload_while_load_held())
+    load_killed = observe_scenario(kill_while_other_held(LOAD))
+    preload_killed = observe_scenario(kill_while_other_held(PRELOAD))
     loader.shutdown()
     children_after_shutdown = len(multiprocessing.active_children())
     after_shutdown = calls_without_worker()
@@ -151,6 +274,11 @@ if __name__ == "__main__":
         "children_after_init": children_after_init,
         "children_after_second_init": children_after_second_init,
         "children_after_shutdown": children_after_shutdown,
+        "env_path": env_path(),
+        "worker_env_paths": worker_env_paths,
+        "load_held": load_held,
+        "load_killed": load_killed,
+        "preload_killed": preload_killed,
     }))
 """
 
@@ -159,11 +287,13 @@ ENTRYPOINT_PROBE = """
 import json
 import runpy
 import sys
+import warnings
 
 from musicbot import utils
 from musicbot.bot import MusicBot
 
-seen = {}
+# a wrapped key left None: run was never reached
+seen = {"raised": None, "stdout_wrapped": None, "stderr_wrapped": None}
 
 
 def run_without_connecting(self, *args, **kwargs):
@@ -175,19 +305,6 @@ def run_without_connecting(self, *args, **kwargs):
 # the network and the ffmpeg binary are the boundaries stubbed here
 MusicBot.run = run_without_connecting
 utils.check_dependencies = lambda: None
-runpy.run_module("musicbot", run_name="__main__")
-print(json.dumps(seen))
-"""
-
-
-CONSTRUCTION_PROBE = """
-import json
-import warnings
-
-import discord
-
-from musicbot.bot import MusicBot
-
 # on 3.13 a loop-needing call with no current loop only warns; 3.14
 # raises, so a warning here is the 3.14 crash
 with warnings.catch_warnings():
@@ -197,28 +314,10 @@ with warnings.catch_warnings():
         "error", "There is no current event loop", DeprecationWarning
     )
     try:
-        MusicBot(
-            [], command_prefix="d!", intents=discord.Intents.default()
-        )
+        runpy.run_module("musicbot", run_name="__main__")
     except Exception as e:
-        raised = f"{type(e).__name__}: {e}"
-    else:
-        raised = None
-print(json.dumps({"raised": raised}))
-"""
-
-
-CURRENT_INDEX_PROBE = """
-import json
-
-from musicbot import library
-
-index = library.current()
-print(json.dumps({
-    "truthy": bool(index),
-    "root": index.root,
-    "generation": index.generation,
-}))
+        seen["raised"] = f"{type(e).__name__}: {e}"
+print(json.dumps(seen))
 """
 
 
@@ -276,12 +375,10 @@ def import_result(tmp_path_factory):
 
 
 @pytest.fixture(scope="module")
-def lifecycle(tmp_path_factory):
+def entrypoint(tmp_path_factory):
     return _observed(
         _run_in_fresh_interpreter(
-            tmp_path_factory.mktemp("lifecycle"),
-            LIFECYCLE_PROBE,
-            as_file=True,
+            tmp_path_factory.mktemp("entrypoint"), ENTRYPOINT_PROBE
         )
     )
 
@@ -314,6 +411,14 @@ def test_importing_musicbot_opens_no_http_session(import_result):
     assert _observed(import_result)["sessions"] == 0
 
 
+def test_the_current_library_index_is_empty_before_any_build(import_result):
+    assert _observed(import_result)["library_index"] == {
+        "truthy": False,
+        "root_is_none": True,
+        "generation": 0,
+    }
+
+
 def test_importing_musicbot_spawns_no_process(import_result):
     assert _observed(import_result)["children"] == 0
 
@@ -325,27 +430,16 @@ def test_importing_musicbot_leaves_the_spawn_process_class_alone(
 
 
 def test_entrypoint_wraps_stdout_and_stderr_before_running_the_bot(
-    tmp_path,
+    entrypoint,
 ):
-    observed = _observed(_run_in_fresh_interpreter(tmp_path, ENTRYPOINT_PROBE))
-    assert (observed["stdout_wrapped"], observed["stderr_wrapped"]) == (
+    assert (entrypoint["stdout_wrapped"], entrypoint["stderr_wrapped"]) == (
         True,
         True,
     )
 
 
-def test_the_current_library_index_is_empty_before_any_build(tmp_path):
-    observed = _observed(
-        _run_in_fresh_interpreter(tmp_path, CURRENT_INDEX_PROBE)
-    )
-    assert observed == {"truthy": False, "root": None, "generation": 0}
-
-
-def test_music_bot_can_be_built_with_no_current_event_loop(tmp_path):
-    observed = _observed(
-        _run_in_fresh_interpreter(tmp_path, CONSTRUCTION_PROBE)
-    )
-    assert observed["raised"] is None
+def test_music_bot_can_be_built_with_no_current_event_loop(entrypoint):
+    assert entrypoint["raised"] is None
 
 
 def test_loader_lifecycle_init_readies_the_worker(lifecycle):
@@ -395,42 +489,15 @@ def test_loader_lifecycle_run_sync_reaches_the_worker_after_init(lifecycle):
     assert lifecycle["run_sync_reaches_worker"] is True
 
 
-ENV_PATH_PROBE = """
-import json
-import multiprocessing
-from concurrent.futures import ProcessPoolExecutor
-
-from config import config
-
-
-def worker_env_path():
-    from config import config
-
-    return config._env_path
-
-
-if __name__ == "__main__":
-    ctx = multiprocessing.get_context("spawn")
-    with ProcessPoolExecutor(1, mp_context=ctx) as pool:
-        worker = pool.submit(worker_env_path).result()
-    print(json.dumps({"main": config._env_path, "worker": worker}))
-"""
-
-ENV_PATH_C_PROBE = """
-import json
-
-from config import config
-
-print(json.dumps({"main": config._env_path}))
-"""
-
-
 @pytest.mark.parametrize("as_file", [True, False], ids=["file", "-c"])
-def test_probe_and_its_workers_resolve_no_dotenv(tmp_path, as_file):
-    script = ENV_PATH_PROBE if as_file else ENV_PATH_C_PROBE
-    observed = _observed(
-        _run_in_fresh_interpreter(tmp_path, script, as_file=as_file)
-    )
-    assert observed["main"] == os.devnull
+def test_probe_and_its_workers_resolve_no_dotenv(request, as_file):
+    # each case asks only for its own probe's run
     if as_file:
-        assert observed["worker"] == os.devnull
+        observed = request.getfixturevalue("lifecycle")
+        assert observed["worker_env_paths"] == {
+            "load": os.devnull,
+            "preload": os.devnull,
+        }
+    else:
+        observed = _observed(request.getfixturevalue("import_result"))
+    assert observed["env_path"] == os.devnull

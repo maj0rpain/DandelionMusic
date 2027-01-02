@@ -2,6 +2,8 @@
 
 **Admission**: the decision whether a request - a command, a player button click, a pick, or a reaction - may act now, and, for one that may bring the bot into voice, the join that follows it. A refused request does nothing; a join happens only after every check has admitted it.
 
+**Auto-join**: the voice join the bot makes by itself when it starts serving a guild, at startup or on joining the guild, into the guild's start voice channel, or its first voice channel when that is not set or no longer exists. It is made only for a guild whose voice timeout is off, and never when auto-joining is disabled for the whole bot. No member requests it, so admission plays no part in it. It connects a bot that is out of voice and never moves one that is in voice.
+
 **Library index**: the bot's picture of the local music library as of one scan of the library folder: its artists, each artist's albums and each album's songs. A refresh makes a new one and never changes an old one, so a browse or search message keeps the one it was opened with.
 _Avoid_: library snapshot, index snapshot
 
@@ -17,7 +19,7 @@ _Avoid_: library snapshot, index snapshot
 
 **Enqueue outcome**: what adding a request's songs to the queue did: started playing it, placed it at a numbered queue position, failed to start it, added a batch of songs as one request (a playlist, possibly truncated, a saved playlist, or a library pick with files skipped), or refused it, because the bot was disconnecting or because it had left voice before the songs arrived. A refused request places nothing and starts nothing. Every reply to a play request is drawn from it.
 
-**Playback** - one guild's start/advance/stop state machine over its voice connection: which track is starting or playing, which comes next, and when the playlist backup is written. Distinct from a guild session (the guild's settings, controller and player panel, `GuildSessions`). Its states are idle, starting (a track is claimed but its preload has not finished), active (playing or paused) and disconnecting (teardown of the voice session under way; it takes precedence over the other three, and nothing is placed or started while it holds).
+**Playback**: one guild's start/advance/stop state machine over its voice connection: which track is starting or playing, which comes next, and when the playlist backup is written. Distinct from a guild session (the guild's settings, controller and player panel, `GuildSessions`). Its states are idle, starting (a track is claimed but not yet handed to the voice connection: its preload has not finished, or the connection is not up yet), active (playing or paused), ending (the playing track has ended on its own and the queue has not moved past it yet; nothing is started while it holds, and a request made then is queued behind that track) and disconnecting (teardown of the voice session under way; it takes precedence over the other four, and nothing is placed or started while it holds).
 
 **Player panel**: A guild's playback-facing side in Discord: the channel the bot posts playback news to (now playing, skipped tracks), and the one message whose buttons follow the playback state. _Avoid_: view, now-playing message.
 

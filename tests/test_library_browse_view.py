@@ -15,6 +15,7 @@ pytest-asyncio.
 """
 
 import asyncio
+from collections import Counter
 from pathlib import Path
 from types import SimpleNamespace
 from typing import NamedTuple, Optional
@@ -295,8 +296,7 @@ def test_click_after_failed_enrichment_edit_acts_on_the_shown_level(
 
 
 def _enter_artist(view):
-    view.session.descend("Radiohead")
-    return view.session.enter_level()
+    return view.session.descend("Radiohead").token
 
 
 def _drawn(enrichment, draws=1, index=INDEX):
@@ -337,7 +337,6 @@ def test_edit_clears_attachments_when_leaving_an_attached_level():
         interaction = EditingInteraction()
         await view.render(interaction)
         view.session.back()
-        view.session.enter_level()
         await view.render(interaction)
         return interaction.edits
 
@@ -432,6 +431,22 @@ def test_failed_back_is_undone(monkeypatch):
 
     assert level_of(view) == ("Radiohead", "OK Computer")
     assert resolved == []
+
+
+def test_back_at_the_root_only_defers(monkeypatch):
+    async def scenario():
+        view = make_view()
+        resolved = stub_enrichment(monkeypatch)
+        interaction = EditingInteraction()
+        await view.go_back(interaction)
+        return view, interaction, resolved
+
+    view, interaction, resolved = run(scenario())
+
+    assert interaction.deferred == 1
+    assert interaction.edits == []
+    assert resolved == []
+    assert level_of(view) == (None, None)
 
 
 def test_failed_enrichment_edit_is_healed_by_next_page_turn(monkeypatch):
@@ -774,11 +789,8 @@ async def _descended(monkeypatch, index, label):
     return view, clicks, kept
 
 
-@pytest.mark.parametrize(
-    "kind", [LibrarySelect, BackButton, PageButton, QueueLevelButton]
-)
-def test_component_from_an_earlier_scope_is_acknowledged_and_ignored(
-    kind, monkeypatch
+def test_every_component_from_an_earlier_scope_is_acknowledged_and_ignored(
+    monkeypatch,
 ):
     queued = []
 
@@ -789,49 +801,30 @@ def test_component_from_an_earlier_scope_is_acknowledged_and_ignored(
 
     async def scenario():
         view, clicks, _ = await _descended(monkeypatch, PAGED_ALBUMS, "Artist")
-        kept = next(i for i in clicks.shown if isinstance(i, kind))
+        kept = list(clicks.shown)
+        assert Counter(type(item) for item in kept) == Counter(
+            [LibrarySelect, BackButton, PageButton, QueueLevelButton]
+        )
         await finish(
             clicks.click(LibrarySelect, clicks.interaction(), label="Album 00")
         )
         where = view.session.position()
-        picking = clicks.interaction()
-        if kind is LibrarySelect:
-            pick(kept, picking, "Album 01")
-        await kept.callback(picking)
-        return view, where, picking
+        assert where[:2] == ("Artist", "Album 00")
 
-    view, where, picking = run(scenario())
+        for item in kept:
+            kind = type(item).__name__
+            stale = clicks.interaction()
+            if isinstance(item, LibrarySelect):
+                pick(item, stale, "Album 01")
+            await item.callback(stale)
+            # checked before the next click: an unguarded one would
+            # move the browse and spoil the clicks after it
+            assert (kind, stale.deferred) == (kind, 1)
+            assert (kind, stale.edits) == (kind, [])
+            assert (kind, view.session.position()) == (kind, where)
+            assert (kind, queued) == (kind, [])
 
-    assert picking.deferred == 1
-    assert view.session.position() == where
-    assert where[:2] == ("Artist", "Album 00")
-    assert queued == []
-
-
-def test_every_browse_component_is_built_on_the_stale_guard_base():
-    async def scenario():
-        views = []
-        view = make_view()
-        views.append(list(view.children))
-        view.session.descend("Radiohead")
-        view.build_items(view.session.frame())
-        views.append(list(view.children))
-        view.session.descend("Kid A")
-        view.build_items(view.session.frame())
-        views.append(list(view.children))
-        paged = make_view(PAGED_ALBUMS)
-        paged.session.descend("Artist")
-        paged.build_items(paged.session.frame())
-        views.append(list(paged.children))
-        return views
-
-    views = run(scenario())
-
-    items = [item for children in views for item in children]
-    assert any(isinstance(i, PageButton) for i in items)
-    for item in items:
-        assert isinstance(item, library_commands._BrowseItem)
-        assert type(item).callback is library_commands._BrowseItem.callback
+    run(scenario())
 
 
 def test_stranger_on_a_stale_scope_component_is_told_it_is_not_theirs(
