@@ -16,6 +16,7 @@ from config import config
 from config.utils import ensure_sqlite_parent
 from musicbot.audiocontroller import AudioController
 from musicbot import library, linkutils, loader
+from musicbot.setting_descriptors import load_many
 from musicbot.settings import (
     GuildSettings,
     run_migrations,
@@ -85,7 +86,7 @@ class MusicBot(commands.Bot):
                 lambda: self.sessions.settings(guild),
             ),
             lambda guild, panel: AudioController(self, guild, panel),
-            lambda guilds: GuildSettings.load_many(self, guilds),
+            lambda guilds: load_many(self, guilds),
         )
 
         ensure_sqlite_parent(config.DATABASE)
@@ -122,10 +123,17 @@ class MusicBot(commands.Bot):
         loader.init()
         return await super().start(*args, **kwargs)
 
-    async def _gather_per_guild(self, targets, make_coro, action: str):
-        """Run make_coro(target) for every target (the controllers or
-        the panels); one guild's failure is logged and never stops the
-        others."""
+    async def _gather_per_guild(
+        self,
+        targets,
+        make_coro,
+        action: str,
+        guild_of=lambda target: target.guild,
+    ):
+        """Run make_coro(target) for every target (controllers, panels,
+        or guilds) at the same time; one guild's failure is logged and
+        never stops the others. `guild_of(target)` is the target's
+        guild, which the log names."""
         targets = list(targets)
         results = await asyncio.gather(
             *(make_coro(target) for target in targets),
@@ -134,7 +142,7 @@ class MusicBot(commands.Bot):
         for target, result in zip(targets, results):
             if isinstance(result, BaseException):
                 self._log_failure(
-                    f"{action} failed for guild {target.guild.name}:",
+                    f"{action} failed for guild {guild_of(target).name}:",
                     result,
                 )
 
@@ -175,7 +183,7 @@ class MusicBot(commands.Bot):
 
     async def on_ready(self):
         try:
-            await self._register_guilds()
+            leaving, joining = await self._register_guilds()
         finally:
             print(config.STARTUP_COMPLETE_MESSAGE)
 
@@ -185,9 +193,26 @@ class MusicBot(commands.Bot):
             if not self.absolutely_ready.done():
                 self.absolutely_ready.set_result(True)
 
+        # only now that the bot is ready: a leave or a voice connect can
+        # be slow or hang, and must delay no command and no other guild
+        await asyncio.gather(
+            self._gather_per_guild(
+                leaving, self._leave, "Leave", guild_of=lambda guild: guild
+            ),
+            self._gather_per_guild(
+                joining,
+                self.sessions.auto_join,
+                "Auto-join",
+                guild_of=lambda guild: guild,
+            ),
+        )
+
     async def _register_guilds(self):
-        """The startup sweep: every step is isolated, so one failure is
-        logged and never keeps the bot from becoming ready."""
+        """The startup sweep: registers every admitted guild, waiting on
+        no leave and no voice connect. Every step is isolated, so one
+        failure is logged and never keeps the bot from becoming ready.
+        Returns the guilds to leave and the guilds to auto-join."""
+        leaving, joining = [], []
         try:
             await self.sessions.load_settings(self.guilds)
         except Exception as e:
@@ -199,11 +224,11 @@ class MusicBot(commands.Bot):
             whitelist = await guild_whitelist.load(self.DbSession)
         except Exception as e:
             self._log_failure("Loading the whitelist failed:", e)
-            return
+            return leaving, joining
         for guild in self.guilds:
             if not whitelist.admits(guild.id):
                 print(f"{guild.name} is not whitelisted, leaving.")
-                await self._leave(guild)
+                leaving.append(guild)
                 continue
             try:
                 await self.register(guild)
@@ -213,6 +238,8 @@ class MusicBot(commands.Bot):
                 )
                 continue
             print("Joined {}".format(guild.name))
+            joining.append(guild)
+        return leaving, joining
 
     @staticmethod
     def _log_failure(message, error):
@@ -244,6 +271,7 @@ class MusicBot(commands.Bot):
             await self._leave(guild)
             return
         await self.register(guild)
+        await self.sessions.auto_join(guild)
 
     async def on_guild_remove(self, guild):
         # every way out of a guild lands here, guild.leave() included,
@@ -287,8 +315,8 @@ class MusicBot(commands.Bot):
     async def on_voice_state_update(self, member, before, after):
         guild = member.guild
         # A raw gateway event, unlike a prefix command, is not gated
-        # behind absolutely_ready - and on_ready registers guilds in a
-        # loop that awaits a network call apiece, so an event can
+        # behind absolutely_ready - and on_ready loads the settings and
+        # the whitelist before it registers any guild, so an event can
         # arrive before this guild has a controller. There is no
         # session to adjust in that case, so drop it rather than
         # raising KeyError out of the event handler.
@@ -298,6 +326,11 @@ class MusicBot(commands.Bot):
         if member == self.user:
             if not guild.voice_client:
                 await asyncio.sleep(VC_CONNECT_TIMEOUT)
+                # a reset or a discard during the wait disposed of the
+                # controller read above; act only on the current one
+                audiocontroller = self.sessions.controller(guild)
+                if audiocontroller is None:
+                    return
             voice_client = guild.voice_client
             if voice_client:
                 is_playing = voice_client.is_playing()
@@ -363,6 +396,8 @@ class MusicBot(commands.Bot):
         await self.invoke(ctx)
 
     async def register(self, guild: discord.Guild):
+        """Create the guild's session. Never joins voice: the auto-join
+        is the caller's next step (`sessions.auto_join`)."""
         await self.sessions.get_or_create(guild)
 
 

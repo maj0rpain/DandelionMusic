@@ -81,14 +81,21 @@ def test_a_library_pick_out_of_voice_is_refused_and_loads_nothing(
 
 
 def test_a_voice_client_that_reads_not_connected_still_places_and_starts(
-    controller, monkeypatch
+    controller, monkeypatch, instant_sleep
 ):
     _fake_ffmpeg(monkeypatch)
     _no_idle_timer(controller, monkeypatch)
     controller.guild.voice_client.connected = False
     (song,) = _songs(controller, "a")
 
-    outcome = _run(controller, lambda: controller.enqueue([song]))
+    async def scenario():
+        request = asyncio.ensure_future(controller.enqueue([song]))
+        await _settle()
+        assert _titles(controller) == ["a"]
+        controller.guild.voice_client.connected = True
+        return await request
+
+    outcome = _run(controller, scenario)
 
     assert outcome.kind is OutcomeKind.STARTED
     assert _titles(controller) == ["a"]

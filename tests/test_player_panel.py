@@ -2,7 +2,9 @@
 refresh and the expired-token recovery, attach, the destination, and
 the click callbacks, the drawn view's life (stopped whenever the panel
 lets go of its message; the view store holding only the current view),
-and a deleted player message forgotten without a log at every edit.
+a redraw that finishes after a take-down (its message stripped, the
+newer player message untouched), and a deleted player message forgotten
+without a log at every edit.
 Driven through the panel's public methods only."""
 
 import types
@@ -49,7 +51,7 @@ class PanelChannel:
 
 class PanelMessage:
     """Records every view it is edited to; `errors` are raised by its
-    next edits, one each."""
+    next edits, one each, a `None` letting its edit through."""
 
     def __init__(self, channel=None, errors=()):
         self.id = 1
@@ -71,8 +73,9 @@ class PanelMessage:
             self.strips_saw_finished.append(
                 self.shown is not None and self.shown.is_finished()
             )
-        if self.errors:
-            raise self.errors.pop(0)
+        error = self.errors.pop(0) if self.errors else None
+        if error is not None:
+            raise error
         self.edits.append(view)
         if self.store is not None:
             self.store._synced_message_views.pop(self.id, None)
@@ -451,25 +454,35 @@ def test_another_http_error_keeps_the_message_for_the_next_tick(
     assert len(message.edits) == 1 and message.edits[0] is not None
 
 
-def attach_during(rig, message, target, attr, new_snapshot=None):
-    """Makes `target.<attr>` (an async method) first attach `message` as
-    the player message, as a command arriving mid-refresh would."""
+def run_during(target, attr, step):
+    """Makes the first call of `target.<attr>` (an async method) await
+    `step()` before it goes on, as an event arriving mid-call would."""
     original = getattr(target, attr)
     once = []
 
     async def replaced(*args, **kwargs):
-        async def send(view):
-            message.show(view)
-            return message
-
         if not once:
             once.append(True)
-            if new_snapshot is not None:
-                rig.controller.snapshot = new_snapshot
-            await rig.panel.attach(send)
+            await step()
         return await original(*args, **kwargs)
 
     setattr(target, attr, replaced)
+
+
+def attach_during(rig, message, target, attr, new_snapshot=None):
+    """Makes `target.<attr>` (an async method) first attach `message` as
+    the player message, as a command arriving mid-refresh would."""
+
+    async def send(view):
+        message.show(view)
+        return message
+
+    async def attach():
+        if new_snapshot is not None:
+            rig.controller.snapshot = new_snapshot
+        await rig.panel.attach(send)
+
+    run_during(target, attr, attach)
 
 
 def test_a_message_attached_during_a_refetch_survives_its_failure(expired):
@@ -1081,6 +1094,112 @@ def test_a_recovery_edit_finishing_after_a_take_down_stops_the_new_view(
     rig.refresh()
 
     assert redrawn[0].is_finished()
+
+
+@pytest.fixture(params=[0, 1], ids=["refresh", "recovery"])
+def first_buttons(request):
+    """A panel whose player message carries no buttons and gets its
+    first ones on the next refresh: `(rig, message, channel, fetches)`.
+    `message` is the one that redraw lands on: the attached message, or
+    the one refetched after its token expired. `fetches` is how many
+    fetches the redraw itself makes."""
+    fetches = request.param
+    rig = Rig(PanelSnapshot.inactive())
+    channel = PanelChannel()
+    message = PanelMessage(channel)
+    if fetches:
+        channel.fetch_result = message
+        rig.attach(PanelMessage(channel, errors=[EXPIRED]))
+    else:
+        rig.attach(message)
+    rig.controller.snapshot = snap()
+    return rig, message, channel, fetches
+
+
+def test_a_redraw_landing_after_a_newer_attach_is_stripped(first_buttons):
+    rig, old, _, _ = first_buttons
+    newer = PanelMessage()
+    attach_during(rig, newer, old, "edit")
+
+    rig.refresh()
+
+    assert len(old.edits) == 2 and old.edits[-1] is None
+    assert old.strips_saw_finished == [True]
+    assert newer.edits == [] and not newer.shown.is_finished()
+
+
+def test_a_redraw_landing_after_playback_ended_is_stripped(first_buttons):
+    rig, message, _, _ = first_buttons
+    run_during(message, "edit", rig.panel.playback_ended)
+
+    rig.refresh()
+
+    assert len(message.edits) == 2 and message.edits[-1] is None
+    assert message.strips_saw_finished == [True]
+
+
+def test_a_redraw_landing_after_the_take_downs_strip_is_stripped_again(
+    attached,
+):
+    rig, old = attached
+    rig.controller.snapshot = snap(volume=0)
+    attach_during(rig, PanelMessage(), old, "edit")
+
+    rig.refresh()
+
+    take_down_strip, redraw, late_strip = old.edits
+    assert take_down_strip is None and late_strip is None
+    assert redraw is not None
+    assert old.strips_saw_finished == [True, True]
+
+
+@pytest.mark.parametrize(
+    "error, logged",
+    [
+        pytest.param(http_error, True, id="ordinary"),
+        pytest.param(lambda: EXPIRED, True, id="expired-token"),
+        *(pytest.param(p.values[0], False, id=p.id) for p in GONE),
+    ],
+)
+def test_a_failed_late_strip_is_only_reported(
+    first_buttons, capsys, error, logged
+):
+    rig, old, channel, fetches = first_buttons
+    # the redraw goes through, the late strip fails
+    old.errors = [None, error()]
+    newer = PanelMessage()
+    attach_during(rig, newer, old, "edit")
+
+    rig.refresh()
+    rig.refresh()
+
+    # attempted once, and read as no failed redraw
+    assert old.strips_saw_finished == [True]
+    assert channel.fetches == fetches
+    assert newer.edits == [] and not newer.shown.is_finished()
+    err = capsys.readouterr().err
+    if logged:
+        assert_logged_with_traceback(
+            err, "Failed to strip the player buttons:"
+        )
+        assert err.count("Failed to") == 1
+    else:
+        assert err == ""
+
+
+def test_the_newer_message_is_followed_after_a_late_redraw(first_buttons):
+    rig, old, _, _ = first_buttons
+    newer = PanelMessage()
+    attach_during(rig, newer, old, "edit")
+    rig.refresh()
+    rig.controller.snapshot = snap(volume=0)
+
+    rig.refresh()
+    run(rig.panel.playback_ended())
+
+    redraw, strip = newer.edits
+    assert buttons(redraw)["volume_down"].disabled
+    assert strip is None
 
 
 def test_a_take_down_after_a_raising_send_stops_nothing(attached):

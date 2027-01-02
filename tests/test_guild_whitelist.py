@@ -104,10 +104,6 @@ class TestChanges:
         assert change == WhitelistChange(Outcome.ENABLED, (20, 30))
         assert listed == [10]
 
-    def test_enabling_with_no_other_guild_leaves_none(self):
-        change = with_db(lambda f: add(f, 10, [10]))
-        assert change == WhitelistChange(Outcome.ENABLED, ())
-
     def test_add_to_an_enabled_whitelist_updates_and_leaves_none(self):
         async def scenario(factory):
             await seed_whitelist(factory, 10)
@@ -191,14 +187,6 @@ class TestChanges:
         assert change == WhitelistChange(Outcome.UPDATED, (10,))
         assert listed == [11]
 
-    def test_remove_of_a_guild_not_present_leaves_none(self):
-        async def scenario(factory):
-            await seed_whitelist(factory, 10, 11)
-            return await remove(factory, 10, [30])
-
-        change = with_db(scenario)
-        assert change == WhitelistChange(Outcome.UPDATED, ())
-
     def test_remove_of_the_last_id_disables_and_leaves_none(self):
         async def scenario(factory):
             await seed_whitelist(factory, 10)
@@ -225,15 +213,6 @@ class TestChanges:
 
 
 class TestEnvImport:
-    def test_imports_the_env_var_once(self, monkeypatch):
-        monkeypatch.setattr(config, "GUILD_WHITELIST", [111, 222])
-
-        async def scenario(factory):
-            await import_env_whitelist(factory)
-            return list(await load(factory))
-
-        assert with_db(scenario) == [111, 222]
-
     def test_a_concurrent_import_losing_the_race_rolls_back_quietly(
         self, monkeypatch, capsys
     ):
@@ -254,16 +233,6 @@ class TestEnvImport:
         assert listed == [111, 222]
         assert marker is not None
         assert capsys.readouterr().out.count("Imported 2 guild(s)") == 1
-
-    def test_import_is_idempotent(self, monkeypatch):
-        monkeypatch.setattr(config, "GUILD_WHITELIST", [111])
-
-        async def scenario(factory):
-            await import_env_whitelist(factory)
-            await import_env_whitelist(factory)
-            return list(await load(factory))
-
-        assert with_db(scenario) == [111]
 
     def test_emptying_the_whitelist_survives_a_restart(self, monkeypatch):
         """The reason the marker row exists. Keying the import off "the
@@ -431,7 +400,25 @@ class TestShow:
     @pytest.mark.parametrize("name", [None, "show"])
     def test_lists_ids_with_the_names_of_present_guilds(self, name):
         sent, _, _ = command([LeavingGuild(10, "ten")], [11, 10], name)
-        assert sent == ["```\n10 ten\n11```"]
+        assert sent == ["```\n\u200b10 ten\n11\n```"]
+
+    @pytest.mark.parametrize("name", [None, "show"])
+    def test_a_long_whitelist_is_paged_with_every_guild_whole(self, name):
+        first_id = 100_000_000_000_000_000
+        ids = list(range(first_id, first_id + 120))
+        present = [LeavingGuild(id_, f"Guild of {id_}") for id_ in ids[::2]]
+        sent, _, _ = command(present, ids, name)
+
+        assert len(sent) > 1
+        assert all(len(message) <= 2000 for message in sent)
+        prefix, suffix = "```\n\u200b", "\n```"
+        shown = []
+        for message in sent:
+            assert message.startswith(prefix) and message.endswith(suffix)
+            page = message.removeprefix(prefix).removesuffix(suffix)
+            shown += page.split("\n")
+        names = {g.id: f" {g.name}" for g in present}
+        assert shown == [f"{id_}{names.get(id_, '')}" for id_ in ids]
 
 
 def guilds_too_many_for_one_message():

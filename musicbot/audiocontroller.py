@@ -23,7 +23,7 @@ from config import config
 from musicbot import library, loader, playlists, utils
 from musicbot.outcome import BatchReport, EnqueueOutcome, OutcomeKind
 from musicbot.song import Song
-from musicbot.linkutils import ALLOWED_REMOTE_SCHEMES, SiteTypes
+from musicbot.urltext import ALLOWED_REMOTE_SCHEMES, SiteTypes
 from musicbot.message_link import CheckedTrack
 from musicbot.panel_snapshot import PanelSnapshot
 from musicbot.playback import Playback, PlaybackState
@@ -188,6 +188,7 @@ class AudioController(object):
             on_play_failed=lambda: self.udisconnect("playback error"),
             get_loop=lambda: self.bot.loop,
             log_label=self._log_label,
+            connect_timeout=utils.VC_CONNECT_TIMEOUT,
         )
 
         # according to Python documentation, we need
@@ -329,12 +330,11 @@ class AudioController(object):
         self.set_volume(max(self.volume - 10, 0))
 
     async def register_voice_channel(self, channel: discord.VoiceChannel):
-        """The controller's voice entry point: GuildSessions (whose
-        auto-join calls it) and the button plugin connect or move
-        through it. GuildSessions is generic over its controller and
-        imports neither discord nor the voice utilities, and its
-        tests fake exactly this method, so callers do not inline
-        connect_to."""
+        """The controller's voice entry point: GuildSessions' auto-join
+        connects through it. GuildSessions is generic over its
+        controller and imports neither discord nor the voice
+        utilities, and its tests fake exactly this method, so the
+        auto-join does not inline connect_to."""
         await utils.connect_to(self.guild, channel)
 
     def panel_snapshot(self) -> PanelSnapshot:

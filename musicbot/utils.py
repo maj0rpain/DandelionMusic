@@ -12,7 +12,6 @@ from typing import (
     Iterable,
     Optional,
     Union,
-    List,
 )
 
 from discord import (
@@ -25,11 +24,15 @@ from discord.ext.commands import CommandError, NotOwner
 
 from config import config
 from musicbot.song import Song
-from musicbot.linkutils import SiteTypes, bare_url
+from musicbot.urltext import SiteTypes, bare_url
 
 # avoiding circular import
 if TYPE_CHECKING:
     from musicbot.bot import Context, MusicBot
+
+    # musicbot.settings is not circular, but type-only: the loader's
+    # worker processes import this module, and a runtime import would load
+    # SQLAlchemy and Alembic in each of them
     from musicbot.settings import GuildSettings
     from musicbot.audiocontroller import AudioController
 
@@ -70,9 +73,9 @@ def get_audiocontroller(ctx: Context) -> "AudioController":
     """This guild's AudioController, or a CheckError explaining that
     the bot is still starting.
 
-    on_ready registers a controller for every guild, but that loop
-    awaits a network call per guild, and only prefix commands wait for
-    it to finish (process_commands awaits absolutely_ready).
+    on_ready registers a controller for every admitted guild, but it
+    loads the settings and the whitelist first, and only prefix
+    commands wait for it (process_commands awaits absolutely_ready).
     Application commands and component interactions are dispatched
     straight to the command, so they can land in that gap. Indexing
     the controllers directly turned that into a bare KeyError
@@ -216,12 +219,6 @@ def songs_embed(title: str, songs: Iterable[Song]) -> Embed:
         )
 
     return embed
-
-
-def chunks(lst: list, n: int) -> List[list]:
-    """Yield successive n-sized chunks from lst."""
-    for i in range(0, len(lst), n):
-        yield lst[i : i + n]
 
 
 class Timer:

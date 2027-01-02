@@ -7,12 +7,12 @@ import discord
 
 from config import config
 from musicbot.duration import whole_seconds
-from musicbot.linkutils import SiteTypes
 from musicbot.truncation import Truncation
+from musicbot.urltext import SiteTypes
 
 if TYPE_CHECKING:
-    # type-only: song -> playlists -> settings -> utils -> song is an
-    # import cycle, so an unconditional import fails at import time
+    # type-only: the loader's worker processes import this module, and a
+    # runtime import would load SQLAlchemy and Alembic in each of them
     from musicbot.playlists import SavedEntry
 
 

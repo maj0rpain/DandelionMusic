@@ -1,9 +1,15 @@
-"""run_migrations against an in-memory SQLite database."""
+"""run_migrations against an in-memory SQLite database, and what the
+schema module imports."""
+
+from pathlib import Path
 
 import pytest
 import sqlalchemy as sa
 
+from musicbot import settings
 from musicbot.settings import Base, run_migrations
+
+from helpers import imported_roots
 
 
 @pytest.fixture
@@ -115,3 +121,12 @@ def test_legacy_sqlite_schema_passes_through_migration_unchanged(engine):
     before = _reflected(engine)
     migrate(engine)
     assert _reflected(engine) == before
+
+
+def test_the_schema_module_imports_nothing_from_discord_or_musicbot():
+    # a relative import is reported without the `musicbot` root: as ""
+    # (`from . import x`) or as the sibling's own name (`from .x import y`)
+    package = Path(settings.__file__).parent
+    siblings = {path.stem for path in package.iterdir()}
+    forbidden = {"discord", "musicbot", ""} | siblings
+    assert imported_roots(settings) & forbidden == set()
