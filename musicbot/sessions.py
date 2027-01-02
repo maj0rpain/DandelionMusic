@@ -6,6 +6,10 @@ bulk before any controller exists, or left that way when building one
 failed), and that is a legal state. `controller()`, `settings()` and
 `panel()` are the single readiness policy - each returns None for a
 part that is not registered.
+
+`get_or_create()`, `reset()` and `discard()` run one at a time per
+guild: each waits for the one before it, then acts on what is
+registered at that moment. The auto-join after a build holds nothing up.
 """
 
 import asyncio
@@ -24,6 +28,7 @@ from typing import (
 )
 
 from config import config
+from musicbot.keyed_locks import KeyedLocks
 
 Guild = TypeVar("Guild")
 Controller = TypeVar("Controller")
@@ -53,6 +58,10 @@ class GuildSessions(Generic[Guild, Panel, Controller, Settings]):
         self._settings: Dict[Guild, Settings] = {}
         # guilds whose settings are being loaded, to the shared load
         self._loading: Dict[Guild, asyncio.Future] = {}
+        # held by get_or_create, reset and discard from their first look
+        # at the guild's parts to their last write. Not re-entrant:
+        # nothing run under it may await one of them for the same guild
+        self._locks = KeyedLocks()
 
     def controller(self, guild: Guild) -> Optional[Controller]:
         return self._controllers.get(guild)
@@ -129,23 +138,25 @@ class GuildSessions(Generic[Guild, Panel, Controller, Settings]):
                     del self._loading[guild]
 
     async def _ensure_settings(self, guild: Guild) -> Settings:
-        # a guild discarded mid-load is loaded afresh
-        while guild not in self._settings:
+        if guild not in self._settings:
             await self.load_settings([guild])
         return self._settings[guild]
 
     async def get_or_create(self, guild: Guild) -> Controller:
         """The guild's controller, building it (and loading its
         settings first) when it has none, then auto-joining voice."""
-        controller = self._controllers.get(guild)
-        if controller is not None:
-            return controller
+        async with self._locks(guild):
+            controller = self._controllers.get(guild)
+            if controller is not None:
+                return controller
 
-        # settings first: a factory that raises leaves the guild
-        # settings-only rather than half-registered
-        sett = await self._ensure_settings(guild)
-        controller = self._build(guild)
+            # settings first: a factory that raises leaves the guild
+            # settings-only rather than half-registered
+            sett = await self._ensure_settings(guild)
+            controller = self._build(guild)
 
+        # outside the lock: a reset or a discard must not wait for a
+        # voice connect
         if config.GLOBAL_DISABLE_AUTOJOIN_VC or sett.vc_timeout:
             return controller
         try:
@@ -164,27 +175,30 @@ class GuildSessions(Generic[Guild, Panel, Controller, Settings]):
     async def discard(self, guild: Guild) -> None:
         """Dispose of the guild's controller, if any, and drop every
         part - even when dispose() raises."""
-        controller = self._controllers.get(guild)
-        try:
-            if controller is not None:
-                await controller.dispose()
-        finally:
-            self._controllers.pop(guild, None)
-            self._panels.pop(guild, None)
-            self._settings.pop(guild, None)
-            self._loading.pop(guild, None)
+        async with self._locks(guild):
+            controller = self._controllers.get(guild)
+            try:
+                if controller is not None:
+                    await controller.dispose()
+            finally:
+                self._controllers.pop(guild, None)
+                self._panels.pop(guild, None)
+                self._settings.pop(guild, None)
+                self._loading.pop(guild, None)
 
     async def reset(self, guild: Guild, reason: str = "reset") -> Controller:
         """Replace the guild's controller with a fresh one, keeping
         its settings. A failure disposing of the old controller is
         logged to stderr and the new one is built regardless; the guild
-        is left settings-only only if building the new one fails."""
-        await self._ensure_settings(guild)
-        old = self._controllers.pop(guild, None)
-        self._panels.pop(guild, None)
-        if old is not None:
-            try:
-                await old.dispose(reason)
-            except Exception:
-                print_exc(file=sys.stderr)
-        return self._build(guild)
+        is left settings-only only if the reset is cancelled during
+        that disposal or building the new one fails."""
+        async with self._locks(guild):
+            await self._ensure_settings(guild)
+            old = self._controllers.pop(guild, None)
+            self._panels.pop(guild, None)
+            if old is not None:
+                try:
+                    await old.dispose(reason)
+                except Exception:
+                    print_exc(file=sys.stderr)
+            return self._build(guild)
