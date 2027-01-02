@@ -112,7 +112,7 @@ async def _fetch_lastfm(session, method: str, params: Dict[str, str]) -> dict:
     ) as response:
         # a non-200 (503 outage, 429 rate limit, ...) is transient -
         # raise rather than returning "nothing found", so the caller
-        # marks it transient instead of caching a permanent no-match
+        # marks it transient instead of caching a no-match
         if response.status != 200:
             raise RuntimeError(f"HTTP {response.status}")
         data = await response.json(content_type=None)
@@ -235,7 +235,7 @@ def _spotify_album_sync(
     # popularity - that lives on the full object and needs its own
     # fetch. A failed fetch propagates: the whole album lookup is then
     # a transient failure, retried after the cooldown, rather than a
-    # popularity-less success cached until restart.
+    # popularity-less success cached until the next index rebuild.
     popularity = None
     album_id = item.get("id")
     if album_id:
