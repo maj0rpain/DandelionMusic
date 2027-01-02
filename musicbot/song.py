@@ -8,8 +8,8 @@ from discord import Embed
 
 from config import config
 from musicbot.duration import whole_seconds
-from musicbot.linkutils import SiteTypes, bare_url
 from musicbot.truncation import Truncation
+from musicbot.urltext import SiteTypes, bare_url
 
 if TYPE_CHECKING:
     # type-only: only annotations use the name, and a runtime import

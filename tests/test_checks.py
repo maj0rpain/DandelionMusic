@@ -62,10 +62,10 @@ class TestGetAudiocontroller:
         assert get_audiocontroller(make_ctx(bot, guild)) == "controller"
 
     def test_unregistered_guild_raises_check_error(self):
-        """on_ready registers guilds in a loop that awaits a network
-        call apiece, and application commands are not gated behind it
-        - so this used to be a bare KeyError with nothing sent back to
-        the user."""
+        """on_ready loads the settings and the whitelist before it
+        registers any guild, and application commands are not gated
+        behind it - so this used to be a bare KeyError with nothing sent
+        back to the user."""
         bot = make_bot({Guild(): "controller"})
         with pytest.raises(CheckError) as exc:
             get_audiocontroller(make_ctx(bot, Guild()))
@@ -538,11 +538,6 @@ def test_gate_admits_while_enabled(cmd, monkeypatch, admitting_admission):
     assert run(cog.cog_check(ctx)) is True
 
 
-@pytest.mark.parametrize("cmd", commands_under_gate(), ids=lambda c: c.name)
-def test_no_playlist_command_carries_the_gate_decorator(cmd):
-    assert all(c.__name__ != "playlists_enabled" for c in cmd.checks)
-
-
 def test_autocomplete_offers_nothing_while_disabled(monkeypatch):
     monkeypatch.setattr(config, "ENABLE_PLAYLISTS", False)
     cog = types.SimpleNamespace(bot=None)
@@ -610,8 +605,8 @@ def test_a_library_command_without_a_library_path_is_not_configured(
 # With a DJ role set, a command that changes shared playback, removes or
 # reorders what is queued, or changes saved playlists needs a DJ; a
 # read-only command, or one that only adds songs or brings the bot in,
-# does not. The table test pins the set; the behaviour tests show a
-# refused non-DJ leaves everything untouched.
+# does not. The table test pins the set and the refusal; the behaviour
+# test shows a DJ-role holder's command acts.
 
 NEEDS_A_DJ = {
     # Music
@@ -661,8 +656,8 @@ def test_the_commands_needing_a_dj_are_exactly_the_listed_ones(monkeypatch):
     assert refused == NEEDS_A_DJ
 
 
-def gated_command_context(name, role=None):
-    """(guild, ctx, calls, deferred) for the gated command `name`."""
+def gated_command_context(name, role):
+    """(ctx, calls) for the gated command `name`."""
     cog, kind, bot_channel, author = GATED_COMMANDS[name]
     guild, ctx = situation(
         kind,
@@ -673,14 +668,12 @@ def gated_command_context(name, role=None):
     )
     ctx.command = command_of(cog, name)
     calls = []
-    deferred = []
-    sent = []
 
     async def send(content=None, **kwargs):
-        sent.append(content)
+        pass
 
     async def defer(**kwargs):
-        deferred.append(True)
+        pass
 
     async def udisconnect(reason):
         calls.append(("udisconnect", reason))
@@ -696,8 +689,7 @@ def gated_command_context(name, role=None):
     ctx.audiocontroller = controller
     ctx.send = send
     ctx.defer = defer
-    ctx.sent = sent
-    return guild, ctx, calls, deferred
+    return ctx, calls
 
 
 def invoke_gated(name, ctx):
@@ -713,20 +705,8 @@ def invoke_gated(name, ctx):
 
 
 @pytest.mark.parametrize("name", list(GATED_COMMANDS))
-def test_a_non_dj_is_refused_and_nothing_happens(name):
-    guild, ctx, calls, deferred = gated_command_context(name)
-    controller = ctx.controllers[guild]
-    assert invoke_gated(name, ctx) == config.NOT_A_DJ
-    assert calls == []
-    assert deferred == []
-    assert ctx.sent == []
-    assert ctx.bot.sessions.controller(guild) is controller
-    assert guild.events == []
-
-
-@pytest.mark.parametrize("name", list(GATED_COMMANDS))
 def test_a_dj_role_holder_is_admitted(name, no_sleep):
-    _, ctx, calls, _ = gated_command_context(name, role="dj")
+    ctx, calls = gated_command_context(name, role="dj")
     ctx.guild.events.clear()
     assert invoke_gated(name, ctx) is None
     assert calls

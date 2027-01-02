@@ -7,10 +7,10 @@ import pytest
 
 from config import config
 
-from musicbot.linkutils import SiteTypes
 from musicbot.playlists import PlaylistRef, SavedEntry
 from musicbot.settings import SavedPlaylist
 from musicbot.song import LoadResult, Song, songs_embed
+from musicbot.urltext import SiteTypes
 
 URL = "https://example.invalid/track"
 

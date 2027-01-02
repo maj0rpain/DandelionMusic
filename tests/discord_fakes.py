@@ -89,8 +89,7 @@ def make_bot(controllers=None, is_owner=False, settings=None):
         return is_owner
 
     async def load(guilds):
-        # the default is admission's defaults; their vc_timeout means
-        # get_or_create() does not autojoin
+        # the default is admission's defaults
         return {g: settings.get(g, admission_settings()) for g in guilds}
 
     async def seed():

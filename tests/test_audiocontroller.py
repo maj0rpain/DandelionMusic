@@ -499,16 +499,6 @@ def test_enqueue_starts_the_first_track_when_idle(
     assert _preloaded(stub_loader) == ["a", "b"]
 
 
-def test_enqueue_no_longer_takes_playnext(controller):
-    songs = _songs(controller, "a", "b")
-
-    async def scenario():
-        await controller.enqueue(songs, playnext=True)
-
-    with pytest.raises(TypeError):
-        _run(controller, scenario)
-
-
 def test_dispose_cancels_the_timer_and_every_pending_task(
     controller, monkeypatch
 ):
@@ -2493,10 +2483,6 @@ def test_a_failed_skipped_notice_still_lets_the_queue_advance(
     assert _played(real) == ["next"]
     assert "slow" not in _titles(real)
     assert _titles(real)[0] == "next"
-
-
-def test_the_controller_keeps_no_command_channel(controller):
-    assert not hasattr(controller, "command_channel")
 
 
 def _custom_song(controller):

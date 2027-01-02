@@ -22,17 +22,16 @@ from musicbot.song import LoadResult, Song
 from musicbot.stdio import wrap_stdio
 from musicbot.linkutils import (
     ExtractorT,
-    SiteTypes,
     get_ie,
     SpotifyTrack,
     SpotifyTracks,
     fetch_spotify,
     identify_url,
-    normalize_track,
     resolve_redirects,
     init as init_session,
     stop as stop_session,
 )
+from musicbot.urltext import SiteTypes, normalize_track
 
 _context = mp_context("spawn")
 

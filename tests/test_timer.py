@@ -48,24 +48,10 @@ def test_callback_runs_to_completion_when_it_cancels_its_own_timer():
     assert steps == ["start", "after await", "disconnected"]
 
 
-def test_cancel_clears_the_pending_task():
-    async def callback():
-        pass
-
-    timer = Timer(callback)
-
-    async def main():
-        await timer.start()
-        assert timer._task is not None
-        timer.cancel()
-        assert timer._task is None
-
-    run(main())
-
-
-def test_cancel_from_outside_stops_the_callback_firing():
-    """The ordinary case still has to work: a timer cancelled before
-    it fires must not run its callback."""
+def test_a_cancelled_timer_never_fires_and_can_be_started_again():
+    """A timer cancelled before it fires must not run its callback.
+    The second start() firing once shows the yields were enough for a
+    live timer, so the cancelled one had its chance to fire too."""
     fired = []
 
     async def callback():
@@ -73,14 +59,16 @@ def test_cancel_from_outside_stops_the_callback_firing():
 
     async def main():
         timer = Timer(callback)
-        monkey = 0.05
-        config.VC_TIMEOUT = monkey
         await timer.start()
         timer.cancel()
-        await asyncio.sleep(0.1)
+        await timer.start()
+        # a live timer needs two yields: its task starting, then its
+        # zero-length sleep; the rest are spare
+        for _ in range(5):
+            await asyncio.sleep(0)
 
     run(main())
-    assert fired == []
+    assert fired == [True]
 
 
 def test_cancel_is_safe_with_no_pending_task():

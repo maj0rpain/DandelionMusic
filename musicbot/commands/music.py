@@ -19,7 +19,8 @@ from musicbot.audiocontroller import (
 )
 from musicbot.loader import SongError, search_youtube
 from musicbot.playlist import PlaylistError
-from musicbot.linkutils import bare_url, get_site_type
+from musicbot.linkutils import get_site_type
+from musicbot.urltext import bare_url
 from musicbot.message_link import CheckedTrack, gate_or_refuse
 from musicbot.views import MusicButton, OwnedView, SimplePaginator
 
