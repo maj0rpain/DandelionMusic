@@ -4,7 +4,8 @@ not collect it). Import them from here, never from another test module.
 
 import types
 
-from musicbot.settings import SETTINGS, GuildSettings
+from musicbot.setting_descriptors import SETTINGS
+from musicbot.settings import GuildSettings
 
 
 def template_fragment(template, index, *fill):
