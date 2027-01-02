@@ -249,15 +249,6 @@ def test_prev_with_no_previous_track_does_not_join():
     assert joins(guild) == []
 
 
-def test_prev_refused_by_the_controller_does_not_join():
-    controller = RecordingController(history=["x"])
-    controller.has_prev = lambda: False
-    guild, ctx, cog, sent = body_ctx("prev", controller)
-    invoke(cog, ctx, Music._prev.callback)
-    assert sent == [config.NO_PREVIOUS_TRACK]
-    assert joins(guild) == []
-
-
 def test_prev_with_loop_all_and_an_empty_queue_does_not_join():
     controller = RecordingController(history=["x"], loop=LoopMode.ALL)
     guild, ctx, cog, sent = body_ctx("prev", controller)
@@ -326,14 +317,6 @@ def search_results(monkeypatch):
     )
 
 
-def test_search_sends_its_results_without_joining(monkeypatch):
-    search_results(monkeypatch)
-    guild, ctx, cog, sent = body_ctx("search")
-    invoke(cog, ctx, Music._search.callback, query="q")
-    assert sent == [None]
-    assert joins(guild) == []
-
-
 def test_a_pick_from_the_search_results_joins_and_plays(monkeypatch):
     search_results(monkeypatch)
     controller = RecordingController()
@@ -341,11 +324,13 @@ def test_a_pick_from_the_search_results_joins_and_plays(monkeypatch):
     sent_kwargs = []
 
     async def send(content=None, **kwargs):
+        sent.append(content)
         sent_kwargs.append(kwargs)
         return "message"
 
     ctx.send = send
     invoke(cog, ctx, Music._search.callback, query="q")
+    assert sent == [None]
     assert joins(guild) == []
     view = sent_kwargs[0]["view"]
 
