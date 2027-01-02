@@ -9,9 +9,11 @@ before the edit, and discord.py discards a click on any item whose
 ViewStore, against a fake interaction whose edit can raise or be held
 in flight.
 
-Each test runs its coroutine through asyncio.run(): constructing a
-discord.ui.View needs a running event loop, and the dev group has no
-pytest-asyncio.
+A test that needs a coroutine runs it through the shared run() helper,
+which wraps asyncio.run(), because the dev group has no pytest-asyncio.
+Constructing a discord.ui.View needs no running event loop, but a View
+built with no running loop never reports is_finished(), even after
+stop().
 """
 
 import asyncio
