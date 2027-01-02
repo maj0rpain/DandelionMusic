@@ -711,8 +711,9 @@ class LevelStats(NamedTuple):
 
 def _quality(songs: List[LibrarySong]) -> Optional[str]:
     """Short stream descriptor for one album - "16-bit / 44.1 kHz" for
-    lossless, "320 kbps" for lossy. Picks the most common values so a
-    single oddly-encoded bonus track doesn't decide the label."""
+    lossless, "320 kbps" for lossy. Lossless picks the most common depth
+    and rate, so a single oddly-encoded bonus track doesn't decide the
+    label; lossy shows the average bitrate."""
     depths = Counter(s.bit_depth for s in songs if s.bit_depth)
     rates = Counter(s.sample_rate for s in songs if s.sample_rate)
     if depths and rates:

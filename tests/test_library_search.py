@@ -169,6 +169,14 @@ class TestStats:
         songs = [library_song("a", bitrate=320000, fmt="MP3")]
         assert library._quality(songs) == "320 kbps"
 
+    def test_quality_averages_lossy_bitrates(self):
+        songs = [
+            library_song("a", bitrate=320000, fmt="MP3"),
+            library_song("b", bitrate=320000, fmt="MP3"),
+            library_song("c", bitrate=130000, fmt="MP3"),
+        ]
+        assert library._quality(songs) == "257 kbps"
+
     def test_quality_is_none_without_stream_info(self):
         assert library._quality([library_song("a")]) is None
 
