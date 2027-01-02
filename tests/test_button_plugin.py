@@ -1,4 +1,5 @@
-"""Which links the reaction-button plugin offers a button for."""
+"""Which links the reaction-button plugin offers a button for, where it
+offers one, and what a click on it does."""
 
 import asyncio
 from types import SimpleNamespace
@@ -282,22 +283,18 @@ def test_an_unresolved_command_channel_directs_the_panel_nowhere():
     assert effects.directed == []
 
 
+BUTTON = "\N{MUSICAL NOTE}"
 CUSTOM_EMOJI = SimpleNamespace(id=123456789012345678, name="play")
 
 
-@pytest.mark.parametrize(
-    "stored, reaction",
-    [
-        ("\N{MUSICAL NOTE}", "\N{MUSICAL NOTE}"),
-        (str(CUSTOM_EMOJI.id), CUSTOM_EMOJI),
-    ],
-    ids=["plain", "custom"],
-)
-def test_a_message_with_a_supported_link_gets_the_button_emoji(
-    stored, reaction
-):
+def offered(channel, *, command_channel=None, button=BUTTON):
+    """The reactions the bot adds under a supported link posted in
+    `channel`."""
     guild = VoiceGuild()
-    bot = make_bot(settings={guild: admission_settings(button_emote=stored)})
+    sett = admission_settings(
+        button_emote=button, command_channel=command_channel
+    )
+    bot = make_bot(settings={guild: sett})
     bot.user = SimpleNamespace(id=1)
     bot.emojis = [SimpleNamespace(id=1, name="other"), CUSTOM_EMOJI]
     reactions = []
@@ -308,15 +305,47 @@ def test_a_message_with_a_supported_link_gets_the_button_emoji(
     message = SimpleNamespace(
         guild=guild,
         author=SimpleNamespace(id=5),
+        channel=channel,
         content=f"listen to {YOUTUBE}",
         add_reaction=add_reaction,
     )
 
-    async def post():
+    async def scenario():
         bot.absolutely_ready = asyncio.get_running_loop().create_future()
         bot.absolutely_ready.set_result(True)
         await Button(bot).on_message(message)
 
-    run(post())
+    run(scenario())
+    return reactions
 
-    assert reactions == [reaction]
+
+@pytest.mark.parametrize(
+    "stored, reaction",
+    [(BUTTON, BUTTON), (str(CUSTOM_EMOJI.id), CUSTOM_EMOJI)],
+    ids=["plain", "custom"],
+)
+def test_a_message_with_a_supported_link_gets_the_button_emoji(
+    stored, reaction
+):
+    anywhere = SimpleNamespace(id=3)
+    assert offered(anywhere, button=stored) == [reaction]
+
+
+def test_no_button_is_offered_outside_the_command_channel():
+    elsewhere = SimpleNamespace(id=3)
+    assert offered(elsewhere, command_channel=str(CMD_CHANNEL)) == []
+
+
+def test_no_button_is_offered_in_a_thread_under_the_command_channel():
+    thread = SimpleNamespace(id=3, parent_id=CMD_CHANNEL)
+    assert offered(thread, command_channel=str(CMD_CHANNEL)) == []
+
+
+def test_a_button_is_offered_in_the_command_channel():
+    channel = SimpleNamespace(id=CMD_CHANNEL)
+    assert offered(channel, command_channel=str(CMD_CHANNEL)) == [BUTTON]
+
+
+def test_a_button_is_offered_anywhere_with_no_command_channel():
+    anywhere = SimpleNamespace(id=3)
+    assert offered(anywhere, command_channel=None) == [BUTTON]

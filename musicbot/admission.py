@@ -168,11 +168,18 @@ _PLAYER_KINDS = frozenset(
 COMMAND_KINDS = frozenset({RequestKind.COMMAND, RequestKind.JOINING_COMMAND})
 
 
+def command_channel_allows(sett: GuildSettings, channel_id: int) -> bool:
+    """Whether a request made in the channel passes the command-channel
+    rule: any channel when none is set, else only the set one. A thread
+    under the command channel is another channel."""
+    cm_channel = sett.command_channel
+    return cm_channel is None or int(cm_channel) == channel_id
+
+
 def _check_command_channel(ctx: Context, sett: GuildSettings):
     """Refuses a request made outside the guild's command channel,
     when one is set."""
-    cm_channel = sett.command_channel
-    if cm_channel is not None and int(cm_channel) != ctx.channel.id:
+    if not command_channel_allows(sett, ctx.channel.id):
         raise CheckError(config.WRONG_CHANNEL_MESSAGE)
 
 
