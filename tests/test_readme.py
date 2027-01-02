@@ -9,7 +9,7 @@ from musicbot.commands.developer import Developer
 from musicbot.commands.general import General
 from musicbot.commands.library import Library
 from musicbot.commands.music import Music
-from musicbot.settings import SettingsEmbed
+from musicbot.setting_descriptors import SettingsEmbed
 
 from helpers import COOKIES_HEADING, REPO_ROOT
 

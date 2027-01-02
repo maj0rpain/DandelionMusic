@@ -1,4 +1,4 @@
-"""The guild settings descriptor table in musicbot.settings.
+"""The guild settings descriptor table in musicbot.setting_descriptors.
 
 Every guild setting is described once, in SETTINGS; its defaults and
 the d!setting show embed are driven by it. Nothing here needs Discord;
@@ -10,12 +10,13 @@ import types
 import sqlalchemy
 
 from config import config
-from musicbot.settings import (
+from musicbot.setting_descriptors import (
     SETTINGS,
-    GuildSettings,
     SettingsEmbed,
     default_settings,
+    format_settings,
 )
+from musicbot.settings import GuildSettings
 
 
 def test_each_setting_defaults_to_its_documented_value():
@@ -77,7 +78,7 @@ def fake_ctx(guild, emojis=()):
 
 
 def shown(sett, ctx):
-    embed = sett.format(ctx)
+    embed = format_settings(sett, ctx)
     return {field.name: field.value for field in embed.fields}
 
 
