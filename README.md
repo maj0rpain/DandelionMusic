@@ -304,7 +304,7 @@ d!shutdown
 ```
 
 * Owner only. Stops the bot completely. May be useful after you move the bot to background.
-* Note that unlike other commands, this one doesn't have a slash variant. This allows it to be hidden.
+* Note that `d!shutdown`, `d!update` and `d!execute` have no slash variant, unlike the other commands. This allows them to be hidden.
 
 ```
 d!update
