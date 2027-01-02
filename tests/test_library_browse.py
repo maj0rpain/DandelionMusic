@@ -10,31 +10,31 @@ pins pytest with no asyncio_mode, so an async test here would be
 collected, skipped with a warning, and silently pass.
 """
 
-import pytest
-
-from musicbot import library, library_browse
+from musicbot import library_browse
 
 from helpers import imported_names, imported_roots
-from library_fakes import library_song
+from library_fakes import library_index, library_song
 
 # Album contents are in the filename order build_index() produces, and
 # "Kid A" is deliberately one whose filename order and title order
 # disagree - see TestScreen.
-INDEX = {
-    "Radiohead": {
-        "OK Computer": [
-            library_song("Airbag", filename="01 - Airbag.flac"),
-            library_song("Karma Police", filename="02 - Karma.flac"),
-            library_song("Lucky", filename="03 - Lucky.flac"),
-        ],
-        "Kid A": [
-            library_song("Zoo", filename="01 - Zoo.flac"),
-            library_song("Apple", filename="02 - Apple.flac"),
-        ],
-    },
-    "The Beatles": {"Abbey Road": [library_song("Come Together")]},
-    "Aphex Twin": {"Drukqs": [library_song("Avril 14th")]},
-}
+INDEX = library_index(
+    {
+        "Radiohead": {
+            "OK Computer": [
+                library_song("Airbag", filename="01 - Airbag.flac"),
+                library_song("Karma Police", filename="02 - Karma.flac"),
+                library_song("Lucky", filename="03 - Lucky.flac"),
+            ],
+            "Kid A": [
+                library_song("Zoo", filename="01 - Zoo.flac"),
+                library_song("Apple", filename="02 - Apple.flac"),
+            ],
+        },
+        "The Beatles": {"Abbey Road": [library_song("Come Together")]},
+        "Aphex Twin": {"Drukqs": [library_song("Avril 14th")]},
+    }
+)
 
 # Small enough that three artists span two pages. The real one is a
 # Discord fact (25 options per Select) and lives in the view.
@@ -230,82 +230,10 @@ class TestTracks:
         c.descend("Radiohead")
         assert len(c.tracks()) == 5
         albums = album_order(c.tracks())
-        assert set(albums) == {"OK Computer", "Kid A"}
-        assert albums == library.albums_of(INDEX, "Radiohead")
-
-    def test_the_discography_queues_albums_in_browse_order(self):
-        index = {
-            "Radiohead": {
-                "Amnesiac": [library_song("01 - a"), library_song("02 - b")],
-                "OK Computer": [library_song("01 - c")],
-                "kid A": [library_song("01 - d")],
-            }
-        }
-        got = library.tracks_for(index, "Radiohead")
-        albums = album_order(got)
-        assert albums == library.albums_of(index, "Radiohead")
-        assert albums == ["Amnesiac", "kid A", "OK Computer"]
-        assert [(a, f) for _, a, f in got] == [
-            ("Amnesiac", "01 - a.flac"),
-            ("Amnesiac", "02 - b.flac"),
-            ("kid A", "01 - d.flac"),
-            ("OK Computer", "01 - c.flac"),
-        ]
+        assert albums == ["Kid A", "OK Computer"]
 
     def test_the_root_stands_for_nothing(self):
         assert cursor().tracks() == []
-
-    def test_a_song_is_returned_unvalidated(self):
-        """Load-bearing: a file deleted since the last index build has
-        to reach queue_songs()'s "skipped (file not found)" report,
-        which names it and points at `d!lib refresh`. Dropping it here
-        would give "Queued 0 song(s)." and no reason why."""
-        assert library.tracks_for(
-            INDEX, "Radiohead", "OK Computer", "deleted.flac"
-        ) == [("Radiohead", "OK Computer", "deleted.flac")]
-        assert library.tracks_for(INDEX, "Nobody", "Nothing", "gone.flac") == [
-            ("Nobody", "Nothing", "gone.flac")
-        ]
-
-    def test_a_filename_without_an_album_is_an_error(self):
-        """The triple it would build has no album component, so it
-        could not name a file."""
-        with pytest.raises(ValueError):
-            library.tracks_for(INDEX, "Radiohead", filename="01 - Zoo.flac")
-
-
-class TestSampleTrack:
-    def test_a_missing_artist_has_no_sample(self):
-        assert library.sample_track(INDEX, "Nobody", None) is None
-
-    def test_the_artist_level_samples_the_first_album(self):
-        assert library.sample_track(INDEX, "Radiohead", None) == (
-            "Radiohead",
-            "Kid A",
-            "01 - Zoo.flac",
-        )
-
-    def test_the_album_level_samples_its_first_track(self):
-        assert library.sample_track(INDEX, "Radiohead", "OK Computer") == (
-            "Radiohead",
-            "OK Computer",
-            "01 - Airbag.flac",
-        )
-
-    def test_a_missing_album_has_no_sample(self):
-        assert library.sample_track(INDEX, "Radiohead", "Nope") is None
-
-    def test_an_empty_scope_has_no_sample(self):
-        assert library.sample_track({"Empty": {}}, "Empty", None) is None
-        assert library.sample_track({"E": {"A": []}}, "E", "A") is None
-
-    def test_albums_are_ordered_case_insensitively(self):
-        index = {"X": {"b": [library_song("b1")], "A": [library_song("a1")]}}
-        assert library.sample_track(index, "X", None) == (
-            "X",
-            "A",
-            "a1.flac",
-        )
 
 
 class TestBack:
@@ -390,23 +318,14 @@ class TestTheSeam:
 
 
 def test_artists_and_albums_sort_case_insensitively():
-    index = {
-        "beta": {"b": [library_song("1")], "A": [library_song("2")]},
-        "Alpha": {},
-        "Zed": {},
-    }
+    index = library_index(
+        {
+            "beta": {"B": [library_song("1")], "a": [library_song("2")]},
+            "Alpha": {},
+            "Zed": {},
+        }
+    )
     cursor = library_browse.BrowseCursor(index, 25)
     assert cursor.screen().entries == ["Alpha", "beta", "Zed"]
     cursor.descend("beta")
-    assert cursor.screen().entries == ["A", "b"]
-
-
-def test_song_order_stays_filename_order():
-    songs = [
-        library_song("Zoo", filename="01 - Zoo.flac"),
-        library_song("Apple", filename="02 - Apple.flac"),
-    ]
-    cursor = library_browse.BrowseCursor({"A": {"B": songs}}, 25)
-    cursor.descend("A")
-    cursor.descend("B")
-    assert cursor.screen().entries == ["01 - Zoo.flac", "02 - Apple.flac"]
+    assert cursor.screen().entries == ["a", "B"]

@@ -1,4 +1,5 @@
-"""The library root is resolved once, by build_index, off the event loop."""
+"""What a build swaps in: the current index, its generation and its
+root, which build_index resolves once, off the event loop."""
 
 from pathlib import Path
 
@@ -32,24 +33,15 @@ def count_resolves(monkeypatch):
     return calls
 
 
-def test_song_path_makes_no_resolve_call_after_build(root, monkeypatch):
-    library.build_index()
+def test_a_track_path_makes_no_resolve_call_after_build(root, monkeypatch):
+    index = library.build_index()
     expected = root.resolve() / "A" / "B" / "t.flac"
     calls = count_resolves(monkeypatch)
-    path = library.song_path("A", "B", "t.flac")
-    uri = library.song_uri("A", "B", "t.flac")
+    path = index.path("A", "B", "t.flac")
+    track = library.LocalTrack.of(index, "A", "B", "t.flac")
     assert calls == []
     assert path == expected
-    assert uri == expected.as_uri()
-
-
-def test_local_track_of_a_triple_is_its_song_uri_and_filename(root):
-    library.build_index()
-    track = library.LocalTrack.of("A", "B", "t.flac")
-    assert (track.uri, track.name) == (
-        library.song_uri("A", "B", "t.flac"),
-        "t.flac",
-    )
+    assert (track.uri, track.name) == (expected.as_uri(), "t.flac")
 
 
 @pytest.mark.parametrize("value", ["", "missing"])
@@ -59,8 +51,9 @@ def test_unset_or_not_a_directory_falls_back_to_resolving_the_config_path(
     library.build_index()
     target = str(tmp_path / value) if value else value
     monkeypatch.setattr(config, "MUSIC_LIBRARY_PATH", target)
-    library.build_index()
-    assert library.song_path("A", "B", "t.flac") == (
+    index = library.build_index()
+    assert index.root is None
+    assert index.path("A", "B", "t.flac") == (
         Path(target).resolve() / "A" / "B" / "t.flac"
     )
 
@@ -74,14 +67,15 @@ def test_resolve_oserror_during_build_falls_back_to_resolving_the_config_path(
         raise OSError("stale mount")
 
     monkeypatch.setattr(Path, "resolve", boom)
-    library.build_index()
+    index = library.build_index()
     monkeypatch.setattr(Path, "resolve", original)
-    assert library.song_path("A", "B", "t.flac") == (
+    assert index.root is None
+    assert index.path("A", "B", "t.flac") == (
         root.resolve() / "A" / "B" / "t.flac"
     )
 
 
-def test_rebuild_with_no_library_clears_the_stored_root(
+def test_an_index_with_no_root_follows_the_configured_path(
     root, monkeypatch, tmp_path
 ):
     library.build_index()
@@ -90,24 +84,38 @@ def test_rebuild_with_no_library_clears_the_stored_root(
     alias = tmp_path / "alias"
     alias.symlink_to(other)
     monkeypatch.setattr(config, "MUSIC_LIBRARY_PATH", str(tmp_path / "gone"))
-    library.build_index()
+    index = library.build_index()
     monkeypatch.setattr(config, "MUSIC_LIBRARY_PATH", str(alias))
-    # stored root cleared: falls back to resolving the current config
-    assert library.song_path("A", "B", "t.flac") == (
+    # resolved at the call, not when the index was built
+    assert index.path("A", "B", "t.flac") == (
         other.resolve() / "A" / "B" / "t.flac"
     )
 
 
-def test_index_generation_rises_with_each_build(root):
-    before = library.index_generation()
-    index = library.build_index()
-    assert library.index_generation() == before + 1
-    assert library.get_index() is index
-
-
-def test_a_build_that_raises_leaves_the_generation(root, monkeypatch):
+def test_an_index_keeps_its_root_after_a_build_under_another(
+    root, monkeypatch, tmp_path
+):
+    earlier = library.build_index()
+    other = tmp_path / "other"
+    other.mkdir()
+    monkeypatch.setattr(config, "MUSIC_LIBRARY_PATH", str(other))
     library.build_index()
-    before = library.index_generation()
+    track = ("A", "B", "t.flac")
+    assert earlier.path(*track) == root.resolve().joinpath(*track)
+    assert library.current().path(*track) == other.resolve().joinpath(*track)
+
+
+def test_a_build_swaps_in_the_index_it_returns(root):
+    before = library.current().generation
+    index = library.build_index()
+    assert library.current() is index
+    assert index.generation == before + 1
+    assert index.root == root.resolve()
+    assert index.artists() == ("A",)
+
+
+def test_a_build_that_raises_leaves_the_current_index(root, monkeypatch):
+    before = library.build_index()
 
     def boom(*a, **kw):
         raise RuntimeError("walk failed")
@@ -115,4 +123,18 @@ def test_a_build_that_raises_leaves_the_generation(root, monkeypatch):
     monkeypatch.setattr(library, "read_tags", boom)
     with pytest.raises(RuntimeError):
         library.build_index()
-    assert library.index_generation() == before
+    assert library.current() is before
+
+
+def test_the_uri_check_keeps_the_built_root_until_the_next_build(
+    root, monkeypatch, tmp_path
+):
+    other = tmp_path / "other"
+    (other / "A" / "B").mkdir(parents=True)
+    (other / "A" / "B" / "t.flac").write_bytes(b"")
+    library.build_index()
+    monkeypatch.setattr(config, "MUSIC_LIBRARY_PATH", str(other))
+    built = root.resolve() / "A" / "B" / "t.flac"
+    repointed = other.resolve() / "A" / "B" / "t.flac"
+    assert library.track_path_from_uri(built.as_uri()) == built
+    assert library.track_path_from_uri(repointed.as_uri()) is None
