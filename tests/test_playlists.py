@@ -63,6 +63,29 @@ def test_list_names_filters_by_guild_and_prefix():
     assert with_db(test) == (["jazz", "rap", "rock"], ["rap", "rock"])
 
 
+@pytest.mark.parametrize(
+    "prefix, expected",
+    [
+        ("rock_", ["rock_mix"]),
+        # sqlite's LIKE ignores ASCII case.
+        ("ROCK_", ["rock_mix"]),
+        ("%", []),
+        ("100%", ["100%"]),
+        ("a/", ["a/b"]),
+        ("a\\", ["a\\b"]),
+    ],
+)
+def test_list_names_matches_the_prefix_literally(prefix, expected):
+    names = ["rock_mix", "rockXmix", "100%", "100x", "a/b", "a\\b", "axb"]
+
+    async def test(factory):
+        for name in names:
+            await playlists.save(factory, PlaylistRef(GUILD, name), [A])
+        return await playlists.list_names(factory, GUILD, prefix=prefix)
+
+    assert with_db(test) == expected
+
+
 def test_delete_removes_the_playlist():
     async def test(factory):
         await playlists.save(factory, MIX, [A])
