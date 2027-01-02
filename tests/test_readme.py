@@ -4,6 +4,8 @@ nothing points to upstream or lets a cookies file be committed."""
 import re
 import subprocess
 
+import yaml
+
 from musicbot.bot import _help as help_command
 from musicbot.commands.developer import Developer
 from musicbot.commands.general import General
@@ -70,6 +72,17 @@ def _setting_section():
     return README[start : README.index("d!connect / d!c / d!cc", start)]
 
 
+def _shutdown_entry():
+    start = README.index("d!shutdown")
+    return README[start : README.index("```\nd!", start)]
+
+
+def _bot_restart_policy():
+    """The bot service's compose `restart` value, None when it has none."""
+    compose = (REPO_ROOT / "docker-compose.yaml").read_text(encoding="utf-8")
+    return yaml.safe_load(compose)["services"]["doybot"].get("restart")
+
+
 def test_every_command_and_alias_is_documented():
     missing = []
     groups = _group_subcommands()
@@ -105,6 +118,17 @@ def test_setting_section_says_what_reset_means():
     omit = next(i for i, x in enumerate(lines) if "Omit the value" in x)
     assert any(x.startswith("* Arguments") for x in lines[:omit])
     assert any(x.startswith("* Example") for x in lines[omit:])
+
+
+def test_shutdown_entry_quotes_the_compose_restart_policy():
+    entry = _shutdown_entry()
+    policy = _bot_restart_policy()
+    assert policy is not None and f"`restart: {policy}`" in entry, (
+        "README's d!shutdown entry quotes the bot service's restart policy "
+        f"(now {policy!r} in docker-compose.yaml): revisit the whole entry "
+        "when the policy changes"
+    )
+    assert "`docker compose stop`" in entry
 
 
 def test_readme_has_a_custom_cookies_heading():
