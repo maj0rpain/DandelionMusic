@@ -49,7 +49,7 @@ Setup: copy `.env.sample` to `.env`; `BOT_TOKEN` is required.
 - `musicbot/settings.py` - the database schema (SQLAlchemy models) and the auto-migrations (`run_migrations`); imports nothing from `discord` or `musicbot`.
 - `musicbot/setting_descriptors.py` - everything about guild settings but their table: the `SETTINGS` table of `SettingDescriptor`s is the single place a guild setting is described (its column aside): it drives defaults, conversion, the `d!setting show` embed (`format_settings`) and the generated `d!setting` subcommands. Also loads guilds' settings, creating the missing rows (`load_many`), and writes them (`update_setting`, `reset_setting`).
 - `musicbot/guild_whitelist.py` - the guild whitelist: admission (`load` -> `Whitelist.admits`), `add`/`remove` returning a `WhitelistChange` (outcome and guilds to leave), and the one-time `GUILD_WHITELIST` env import; the `WhitelistedGuild` table stays in `settings.py`.
-- `musicbot/commands/` - the `music`, `general`, `developer` cogs.
+- `musicbot/commands/` - the `music`, `general`, `developer` cogs, and the `library` cog (loaded only with `ENABLE_LOCAL_LIBRARY`).
 - `musicbot/plugins/button.py` - optional reaction-button plugin (`ENABLE_BUTTON_PLUGIN`).
 - `config/config.py` - `Config`: class attributes are the settings schema and defaults, overridden from `.env`.
 
