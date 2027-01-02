@@ -12,10 +12,11 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from musicbot import loader
-from musicbot.linkutils import SiteTypes
 from musicbot.song import LoadResult, Song
 from musicbot.truncation import Truncation, TruncationReason
+from musicbot.urltext import SiteTypes
 from helpers import fake_redirect_follower, run
+from message_link_fakes import LINK
 
 Preload = loader.Preload
 
@@ -151,8 +152,12 @@ def _clock(monkeypatch, now=NOW):
     monkeypatch.setattr(loader, "_now", lambda: now)
 
 
+def _with_expire(expire):
+    return f"https://stream.invalid/a?expire={expire}"
+
+
 def _expiring_in(delta):
-    return f"https://stream.invalid/a?expire={int((NOW + delta).timestamp())}"
+    return _with_expire(int((NOW + delta).timestamp()))
 
 
 def _fresh_load(monkeypatch):
@@ -212,10 +217,18 @@ def test_an_expire_within_the_margin_is_reextracted(monkeypatch):
     assert calls == [URL]
 
 
-def test_an_expire_beyond_the_margin_is_current(monkeypatch):
+@pytest.mark.parametrize(
+    "webpage_url",
+    [
+        pytest.param(URL, id="plain-url"),
+        pytest.param(LINK, id="message-link"),
+    ],
+)
+def test_an_expire_beyond_the_margin_is_current(monkeypatch, webpage_url):
     _never_loads(monkeypatch)
     _clock(monkeypatch)
     song = _song(url=_expiring_in(11 * MINUTE))
+    song.webpage_url = webpage_url
     assert run(loader.preload(song)) is Preload.CURRENT
 
 
@@ -270,6 +283,79 @@ def test_a_custom_link_that_is_its_own_stream_is_current_far_from_expiry(
     _clock(monkeypatch)
     url = _expiring_in(11 * MINUTE)
     assert run(loader.preload(_custom(url, link=url))) is Preload.CURRENT
+
+
+# integers datetime cannot represent as a date
+UNUSABLE_EXPIRES = [
+    pytest.param(1767225600000, id="milliseconds"),
+    pytest.param(99999999999999999999, id="20-digits"),
+    pytest.param(253402300800, id="one-second-past-year-9999"),
+    pytest.param(-1767225600000, id="large-negative"),
+]
+
+
+@pytest.mark.parametrize("make_song", [_custom, _song])
+@pytest.mark.parametrize("expire", UNUSABLE_EXPIRES)
+def test_an_unusable_expire_with_a_fresh_stamp_is_current(
+    monkeypatch, expire, make_song
+):
+    _never_loads(monkeypatch)
+    _clock(monkeypatch)
+    song = make_song(url=_with_expire(expire))
+    song.extracted_at = NOW - 9 * MINUTE
+    assert run(loader.preload(song)) is Preload.CURRENT
+
+
+@pytest.mark.parametrize("make_song", [_custom, _song])
+@pytest.mark.parametrize("age", [11 * MINUTE, None])
+@pytest.mark.parametrize("expire", UNUSABLE_EXPIRES)
+def test_an_unusable_expire_with_a_stale_or_missing_stamp_is_reextracted(
+    monkeypatch, expire, age, make_song
+):
+    calls = _fresh_load(monkeypatch)
+    _clock(monkeypatch)
+    song = make_song(url=_with_expire(expire))
+    if age is not None:
+        song.extracted_at = NOW - age
+    assert run(loader.preload(song)) is Preload.EXTRACTED
+    assert calls == [URL]
+
+
+def test_a_failed_reload_of_a_stale_unusable_expire_reports_failure(
+    monkeypatch,
+):
+    async def load(lane, track):
+        raise loader.SongError("gone")
+
+    monkeypatch.setattr(loader, "_load", load)
+    _clock(monkeypatch)
+    song = _custom(_with_expire(1767225600000))
+    song.extracted_at = NOW - 11 * MINUTE
+    assert run(loader.preload(song)) is Preload.FAILED
+
+
+@pytest.mark.parametrize("expire", UNUSABLE_EXPIRES)
+def test_a_link_that_is_its_own_stream_with_an_unusable_expire_is_current(
+    monkeypatch, expire
+):
+    _never_loads(monkeypatch)
+    _clock(monkeypatch)
+    url = _with_expire(expire)
+    song = _song(url=url)
+    song.webpage_url = url
+    assert run(loader.preload(song)) is Preload.CURRENT
+
+
+@pytest.mark.parametrize("make_song", [_custom, _song])
+def test_an_expire_within_the_margin_of_the_lowest_date_is_reextracted(
+    monkeypatch, make_song
+):
+    calls = _fresh_load(monkeypatch)
+    _clock(monkeypatch)
+    # 0001-01-01T00:00:00Z, the lowest date datetime can represent
+    song = make_song(url=_with_expire(-62135596800))
+    assert run(loader.preload(song)) is Preload.EXTRACTED
+    assert calls == [URL]
 
 
 def test_the_controller_seams_stub_preload_matches_the_real_one():
