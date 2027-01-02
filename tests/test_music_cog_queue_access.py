@@ -12,6 +12,7 @@ from musicbot.commands import music
 from musicbot.commands.music import Music
 from musicbot.playlist import PlaylistErrorText
 from controller_helpers import _queue, _run_while_playing, _titles, command_ctx
+from discord_fakes import shared_cog
 from helpers import run
 
 
@@ -19,7 +20,7 @@ def test_queue_sends_the_controller_queue_embed(controller):
     _queue(controller, "current", "a")
     ctx, sent = command_ctx(controller)
 
-    run(Music._queue.callback(Music(None), ctx))
+    run(Music._queue.callback(shared_cog(Music), ctx))
 
     assert sent == [controller.queue_embed().title]
 
@@ -29,7 +30,7 @@ def test_move_with_no_source_moves_the_last_song_to_position_two(controller):
     ctx, sent = command_ctx(controller)
 
     _run_while_playing(
-        controller, lambda: Music._move.callback(Music(None), ctx)
+        controller, lambda: Music._move.callback(shared_cog(Music), ctx)
     )
 
     assert _titles(controller) == ["current", "c", "a", "b"]
@@ -40,7 +41,7 @@ def test_remove_with_no_position_removes_and_names_the_last_song(controller):
     ctx, sent = command_ctx(controller)
 
     _run_while_playing(
-        controller, lambda: Music._remove.callback(Music(None), ctx)
+        controller, lambda: Music._remove.callback(shared_cog(Music), ctx)
     )
 
     assert sent == ["Removed #3: b"]
@@ -54,7 +55,7 @@ def test_remove_with_no_position_on_a_one_song_queue_removes_nothing(
     ctx, sent = command_ctx(controller)
 
     _run_while_playing(
-        controller, lambda: Music._remove.callback(Music(None), ctx)
+        controller, lambda: Music._remove.callback(shared_cog(Music), ctx)
     )
 
     assert sent == [PlaylistErrorText.ZERO_INDEX]
@@ -73,7 +74,7 @@ def test_playlist_save_saves_the_queued_songs_in_order(
     monkeypatch.setattr(playlists, "save", save)
     ctx, sent = command_ctx(controller)
 
-    run(Music._playlist_save.callback(Music(None), ctx, "p"))
+    run(Music._playlist_save.callback(shared_cog(Music), ctx, "p"))
 
     assert [(e.url, e.title) for e in saved] == [
         ("https://example.invalid/current", "current"),
@@ -85,7 +86,7 @@ def test_playlist_save_saves_the_queued_songs_in_order(
 def test_playlist_save_on_an_empty_queue_replies_queue_empty(controller):
     ctx, sent = command_ctx(controller)
 
-    run(Music._playlist_save.callback(Music(None), ctx, "p"))
+    run(Music._playlist_save.callback(shared_cog(Music), ctx, "p"))
 
     assert sent == [config.QUEUE_EMPTY]
 
