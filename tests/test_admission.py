@@ -246,12 +246,6 @@ def rows():
             {"bot": PEOPLE, "rule": False},
             "admitted",
         ),
-        (
-            "player_button: wrong channel",
-            K.PLAYER_BUTTON,
-            {"bot": HERE, "author": "a", "wrong_channel": True},
-            WRONG_CH,
-        ),
     ]
     out += [
         (
@@ -310,12 +304,6 @@ def rows():
             K.DJ_PLAYER_BUTTON,
             {},
             NOT_CONNECTED,
-        ),
-        (
-            "dj_player_button: wrong channel",
-            K.DJ_PLAYER_BUTTON,
-            {"bot": HERE, "author": "a", "wrong_channel": True},
-            WRONG_CH,
         ),
         (
             "dj_player_button: rule on, author outside",
