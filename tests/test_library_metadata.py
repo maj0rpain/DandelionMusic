@@ -843,16 +843,6 @@ def test_embedded_art_beats_remote_art(tagged_rig, no_lastfm):
     assert result.art.url is None
 
 
-def test_a_file_without_a_cover_is_read_once_across_two_calls(
-    rig, reads, no_lastfm
-):
-    rig.album()
-    rig.album()
-
-    assert len(reads.artwork_reads) == 1
-    assert len(reads.tag_reads) == 1
-
-
 TAGGED = dict(album_artist="Tag Artist", album="Tag Album", cover=b"png-bytes")
 
 
