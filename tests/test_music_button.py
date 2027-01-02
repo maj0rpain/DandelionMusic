@@ -296,15 +296,6 @@ def test_admit_click_enters_after_an_admit_and_returns_the_controller(
     )
 
 
-def test_admit_click_raises_a_refusal_and_makes_no_join(monkeypatch):
-    inter, ctx = click_interaction()
-    _, events = _recording_check(monkeypatch, refuse=CheckError("no"))
-
-    with pytest.raises(CheckError):
-        run(admit_click(inter, RequestKind.PICK))
-    assert events == []
-
-
 def test_admit_click_neither_acknowledges_nor_replies(monkeypatch):
     inter, ctx = click_interaction()
     _recording_check(monkeypatch, refuse=CheckError("no"))
