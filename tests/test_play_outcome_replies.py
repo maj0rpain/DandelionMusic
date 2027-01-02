@@ -14,6 +14,7 @@ from controller_helpers import (
     _run,
     command_ctx,
 )
+from discord_fakes import shared_cog
 from helpers import plain_song, run
 
 OUTCOMES = [
@@ -34,7 +35,7 @@ def test_play_sends_exactly_what_render_returns(outcome, announce):
         ProcessController(outcome), announce_songs=announce
     )
 
-    run(Music(None)._play_song(ctx, CheckedTrack("t")))
+    run(shared_cog(Music)._play_song(ctx, CheckedTrack("t")))
 
     expected = render(outcome, announce)
     assert sent == ([] if expected is None else [expected.embed.title])
@@ -58,7 +59,7 @@ def test_loading_a_one_entry_saved_playlist_replies_queued_playlist(
 
     _run(
         controller,
-        lambda: Music._playlist_load.callback(Music(None), ctx, "mix"),
+        lambda: Music._playlist_load.callback(shared_cog(Music), ctx, "mix"),
     )
 
     assert sent == [config.SONGINFO_PLAYLIST_QUEUED]
