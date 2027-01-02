@@ -459,8 +459,9 @@ def test_enter_returns_the_controller_current_when_it_acts():
     assert admitted.audiocontroller is ctx.bot.sessions.controller(guild)
     ctx.controllers[guild] = fake_controller()
     run(ctx.bot.sessions.reset(guild))
-    assert run(admitted.enter()) is ctx.bot.sessions.controller(guild)
-    assert run(admitted.enter()) is not admitted.audiocontroller
+    entered = run(admitted.enter())
+    assert entered is ctx.bot.sessions.controller(guild)
+    assert entered is not admitted.audiocontroller
 
 
 # --- the Music cog's hooks ------------------------------------------
