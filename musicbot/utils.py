@@ -25,7 +25,7 @@ from discord.ext.commands import CommandError, NotOwner
 
 from config import config
 from musicbot.song import Song
-from musicbot.linkutils import SiteTypes, bare_url
+from musicbot.urltext import SiteTypes, bare_url
 
 # avoiding circular import
 if TYPE_CHECKING:

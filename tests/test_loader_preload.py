@@ -12,9 +12,9 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from musicbot import loader
-from musicbot.linkutils import SiteTypes
 from musicbot.song import LoadResult, Song
 from musicbot.truncation import Truncation, TruncationReason
+from musicbot.urltext import SiteTypes
 from helpers import fake_redirect_follower, run
 from message_link_fakes import LINK
 
