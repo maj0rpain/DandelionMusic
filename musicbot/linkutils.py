@@ -29,8 +29,11 @@ from yarl import URL
 from spotipy.cache_handler import MemoryCacheHandler
 from spotipy.oauth2 import SpotifyClientCredentials
 from yt_dlp.extractor import gen_extractor_classes
-from yt_dlp.extractor.common import InfoExtractor
-from yt_dlp.extractor.lazy_extractors import LazyLoadExtractor
+from yt_dlp.extractor.common import InfoExtractor, SearchInfoExtractor
+from yt_dlp.extractor.lazy_extractors import (
+    LazyLoadExtractor,
+    LazyLoadSearchExtractor,
+)
 from yt_dlp.utils import DownloadError
 
 from config import config
@@ -120,6 +123,11 @@ ExtractorT = Union[InfoExtractor, LazyLoadExtractor]
 EXTRACTORS = gen_extractor_classes()
 # how many URLs get_ie remembers the answer for, in each process
 EXTRACTOR_CACHE_SIZE = 1024
+# The extractors every yt-dlp instance the bot starts may use: all but the
+# generic one, which fetches any url it is given. Read by the worker's
+# downloader (loader.py) and the piped download process
+# (audio_source.py).
+ALLOWED_EXTRACTORS = ("default", "-generic")
 YT_IE = next(ie for ie in EXTRACTORS if ie.IE_NAME == "youtube")
 YT_SEARCH_IE = next(ie for ie in EXTRACTORS if ie.IE_NAME == "youtube:search")
 headers = {}
@@ -475,6 +483,14 @@ def get_ie(url: str) -> Optional[ExtractorT]:
     return None
 
 
+def _is_search_extractor(ie: Optional[ExtractorT]) -> bool:
+    """Whether ie is of yt-dlp's search-extractor family. A lazy class
+    does not subclass the real base class, only its lazy stand-in."""
+    return ie is not None and issubclass(
+        ie, (SearchInfoExtractor, LazyLoadSearchExtractor)
+    )
+
+
 def _is_word_colon_word(url: str) -> bool:
     """True for plain word:word text that is not a URL: it is not a single
     URL (scheme:// or a spotify: URI) and its first colon is not followed
@@ -486,10 +502,11 @@ def identify_url(url: str) -> Union[SiteTypes, ExtractorT]:
     if not url_regex.fullmatch(url):
         return SiteTypes.NOT_URL
 
-    # An extractor may still claim word:word text (ytsearch:, scsearch:),
-    # otherwise it is a search query.
+    # A search extractor may still claim word:word text (ytsearch:,
+    # scsearch:), otherwise it is a search query.
     if _is_word_colon_word(url):
-        return get_ie(url) or SiteTypes.NOT_URL
+        ie = get_ie(url)
+        return ie if _is_search_extractor(ie) else SiteTypes.NOT_URL
 
     if spotify_regex.match(url):
         return SiteTypes.SPOTIFY
@@ -503,12 +520,13 @@ def identify_url(url: str) -> Union[SiteTypes, ExtractorT]:
     if (parsed.hostname or "").lower() in SHORT_LINK_HOSTS:
         return SiteTypes.SHORT_LINK
 
+    if not _is_fetchable(parsed.scheme, parsed.hostname):
+        return SiteTypes.UNKNOWN
+
     if ie := get_ie(url):
         return ie
 
-    if _is_fetchable(
-        parsed.scheme, parsed.hostname
-    ) and parsed.path.lower().endswith(config.SUPPORTED_EXTENSIONS):
+    if parsed.path.lower().endswith(config.SUPPORTED_EXTENSIONS):
         return SiteTypes.CUSTOM
 
     # If no match
