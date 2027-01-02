@@ -9,14 +9,22 @@ RUN apt-get update \
 COPY --from=ghcr.io/astral-sh/uv:0.13.8 /uv /uvx /usr/local/bin/
 COPY --from=denoland/deno:bin-2.9.8 /deno /usr/local/bin/deno
 
+# The base image ships no stdlib bytecode; here, its layer stays cached.
+RUN stdlib="$(python -c 'import sysconfig; print(sysconfig.get_path("stdlib"))')" \
+    && python -m compileall -q -x /site-packages/ "$stdlib"
+
 COPY pyproject.toml uv.lock ./
 
-RUN uv sync --locked --no-cache --no-dev \
+# --compile-bytecode: the runtime user cannot write bytecode, so ship it.
+RUN uv sync --locked --no-cache --no-dev --compile-bytecode \
         --extra postgres --extra mysql
 
 COPY . .
 
 ENV PATH="/app/.venv/bin:${PATH}"
+
+# Compiled as root, with the venv's python: the runtime user only reads it.
+RUN python -m compileall -q musicbot config
 
 RUN groupadd --gid 1000 app \
     && useradd --uid 1000 --gid 1000 --create-home --home-dir /home/app app \
