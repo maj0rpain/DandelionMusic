@@ -1,13 +1,23 @@
 """The shared test helpers' own tests: the import-reading helpers on small
 sources under `tmp_path`, and the other shared helpers."""
 
+import gc
 import types
+import weakref
 
 import discord
 import pytest
+import sqlalchemy as sa
+
+from musicbot import settings
 
 from controller_seam import FakeSource, PlaybackVoiceClient
-from db_seam import FailingSessionFactory, with_db
+from db_seam import (
+    FailingSessionFactory,
+    in_memory_db,
+    seed_whitelist,
+    with_db,
+)
 from helpers import (
     assert_logged_with_traceback,
     RedirectFollower,
@@ -246,3 +256,115 @@ def test_the_connected_fake_voice_client_refuses_a_play_while_playing():
         client.play(FakeSource())
 
     assert client.played == []
+
+
+class CountingSettings:
+    """A stand-in `settings` object, weakly referenceable: counts its
+    `run_migrations` calls in `calls` and delegates each to the real one,
+    or raises `error` while that is set."""
+
+    def __init__(self, error=None):
+        self.error = error
+        self.calls = 0
+
+    def run_migrations(self, connection):
+        self.calls += 1
+        if self.error is not None:
+            raise self.error
+        settings.run_migrations(connection)
+
+
+async def build_and_close(stand_in):
+    async with in_memory_db(stand_in):
+        pass
+
+
+async def schema_rows(factory):
+    async with factory() as session:
+        rows = await session.execute(
+            sa.text("SELECT type, name, tbl_name, sql FROM sqlite_master")
+        )
+        return [tuple(row) for row in rows]
+
+
+async def row_count(factory, table):
+    async with factory() as session:
+        return await session.scalar(
+            sa.select(sa.func.count()).select_from(sa.table(table))
+        )
+
+
+async def whitelisted_ids(factory):
+    async with factory() as session:
+        ids = await session.scalars(
+            sa.select(settings.WhitelistedGuild.guild_id)
+        )
+        return list(ids)
+
+
+def test_a_replayed_database_has_the_schema_of_the_migrated_empty_one():
+    stand_in = CountingSettings()
+
+    async def main():
+        async with in_memory_db(stand_in) as factory:
+            migrated = await schema_rows(factory)
+            tables = [name for kind, name, *_ in migrated if kind == "table"]
+            counts = {name: await row_count(factory, name) for name in tables}
+        async with in_memory_db(stand_in) as factory:
+            replayed = await schema_rows(factory)
+        return migrated, replayed, counts
+
+    migrated, replayed, counts = run(main())
+    assert migrated
+    assert replayed == migrated
+    # a replay carries the schema only: a migration writing rows breaks it
+    assert set(counts.values()) == {0}
+
+
+def test_a_settings_object_is_migrated_once_for_all_its_databases():
+    first, second = CountingSettings(), CountingSettings()
+
+    async def main():
+        await build_and_close(first)
+        await build_and_close(first)
+        assert first.calls == 1
+        await build_and_close(second)
+
+    run(main())
+    assert (first.calls, second.calls) == (1, 1)
+
+
+def test_a_failed_migration_propagates_and_is_run_again():
+    stand_in = CountingSettings(error=RuntimeError("broken migration"))
+
+    async def main():
+        with pytest.raises(RuntimeError, match="broken migration"):
+            await build_and_close(stand_in)
+        stand_in.error = None
+        async with in_memory_db(stand_in) as factory:
+            await seed_whitelist(factory, 1)
+            return await whitelisted_ids(factory)
+
+    assert run(main()) == ["1"]
+    assert stand_in.calls == 2
+
+
+def test_a_committed_row_is_absent_from_the_next_database():
+    stand_in = CountingSettings()
+
+    async def main():
+        async with in_memory_db(stand_in) as factory:
+            await seed_whitelist(factory, 1)
+        async with in_memory_db(stand_in) as factory:
+            return await whitelisted_ids(factory)
+
+    assert run(main()) == []
+
+
+def test_a_dropped_settings_object_is_released():
+    stand_in = CountingSettings()
+    released = weakref.ref(stand_in)
+    run(build_and_close(stand_in))
+    del stand_in
+    gc.collect()
+    assert released() is None
