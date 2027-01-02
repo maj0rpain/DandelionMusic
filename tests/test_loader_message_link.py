@@ -138,8 +138,8 @@ def test_a_checked_tracks_hop_to_a_different_link_fails_without_a_fetch(
         IE_NAME = "fakelinkhop"
         target = OTHER
 
-    # its own downloader: an extractor matching a real message link must
-    # never be registered on the one the other tests share
+    # its own downloader: a fake extractor matching a real message link
+    # must never be registered on the one the other tests share
     install_hop(monkeypatch, _hop_downloader(LinkHop), LinkHop, LINK)
     with pytest.raises(SongError) as info:
         loader._load_song(gated_track(LINK))
