@@ -22,11 +22,11 @@ class PlaylistError(Exception):
 
 
 class Playlist:
-    """Stores the youtube links of songs to be played and already played
+    """Stores the `Song`s to be played and already played
     Offers basic operation on the queues"""
 
     def __init__(self):
-        # Stores the links os the songs in queue and the ones already played
+        # The songs in the queue and the ones already played
         self.playque: deque[Song] = deque()
         self.playhistory: deque[Song] = deque()
 
