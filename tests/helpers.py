@@ -1,5 +1,6 @@
 """The suite's generic shared helpers: the bounded `run(coro)`,
-`Hold`, `FakeClock`, `plain_song`, `utf16_units`, `REPO_ROOT`,
+`Hold`, `FakeClock`, `plain_song`, `utf16_units`, `run_process` (with
+its `start_process` and `finish_process`), `REPO_ROOT`,
 `COOKIES_HEADING` and the five import-reading helpers `imported_names`,
 `imported_roots`, `names_taken_from`, `type_checking_imports` and
 `attribute_names`. `dockerfile_commands` (the Dockerfile reader) and
@@ -10,6 +11,8 @@ import ast
 import asyncio
 import os
 import re
+import signal
+import subprocess
 from collections.abc import Mapping
 from pathlib import Path
 
@@ -25,11 +28,55 @@ def run(coro):
 
     The tests are synchronous functions running their coroutine through
     asyncio.run(): the dev group pins pytest with no asyncio_mode and no
-    pytest-asyncio, so an async test would be collected, skipped with a
-    warning, and silently pass.
+    pytest-asyncio, so an async test would fail as not natively
+    supported.
     """
     # bounded, so a waiter left unresolved fails the test, not the run
     return asyncio.run(asyncio.wait_for(coro, timeout=5))
+
+
+def start_process(command, *, cwd, env=None) -> subprocess.Popen:
+    """Start a command in a process group of its own, its output piped,
+    for `finish_process` to end."""
+    return subprocess.Popen(
+        command,
+        cwd=cwd,
+        env=env,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        start_new_session=True,
+    )
+
+
+def finish_process(process, timeout) -> subprocess.CompletedProcess:
+    """Wait for a `start_process` process; when the wait fails, kill it
+    and every process it started.
+
+    `subprocess.run` kills only the process itself on a timeout: the
+    workers that process started live on, each holding its memory.
+    Windows has no process groups, so there only the process is killed.
+    """
+    try:
+        stdout, stderr = process.communicate(timeout=timeout)
+    except BaseException:
+        if hasattr(os, "killpg"):
+            # not reaped yet, so its pid still names its group
+            os.killpg(process.pid, signal.SIGKILL)
+        else:
+            process.kill()
+        raise
+    return subprocess.CompletedProcess(
+        process.args, process.returncode, stdout, stderr
+    )
+
+
+def run_process(command, *, cwd, timeout, env=None):
+    """Run a command to completion, leaving no process behind: the one
+    way a test starts a process (`tests/test_process_runner.py`)."""
+    with start_process(command, cwd=cwd, env=env) as process:
+        return finish_process(process, timeout)
 
 
 def plain_song(title="a"):

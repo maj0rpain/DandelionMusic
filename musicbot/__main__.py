@@ -93,13 +93,16 @@ if __name__ == "__main__":
 
     # A log line must never be the thing that breaks a command. Console
     # output now carries library metadata - artist, album and track
-    # names - and stdout is a pipe under run.py (as it is whenever it's
-    # redirected to a file), which on Windows encodes with the locale
-    # codec rather than UTF-8. One track title outside cp1252 would
-    # otherwise raise UnicodeEncodeError out of print(), and in
-    # queue_songs() that lands in the blanket `except Exception` and
-    # fails the whole queue action. Only the error handling is relaxed,
-    # not the encoding, so run.py's parent still decodes what it reads.
+    # names - and stdout may be a pipe or a file when it is redirected,
+    # which on Windows can encode with the locale codec rather than
+    # UTF-8.
+    # One track title outside cp1252 would otherwise fail its write,
+    # and the wrapper above answers a failed write by moving that
+    # stream to log.txt for the rest of the run - or, where log.txt
+    # cannot be opened, by raising out of print(), which in
+    # queue_songs() lands in the blanket `except Exception` and fails
+    # the whole queue action. Only the error handling is relaxed, not
+    # the encoding.
     for _stream in (sys.stdout, sys.stderr):
         if hasattr(_stream, "reconfigure"):
             _stream.reconfigure(errors="backslashreplace")

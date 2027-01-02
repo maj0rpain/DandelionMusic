@@ -172,8 +172,7 @@ class General(commands.Cog):
         await admission.check(ctx, allow_disconnecting=True)
         was_connected = ctx.guild.voice_client is not None
         # reset() disposes of the old controller, which disconnects it -
-        # so not here as well: a second udisconnect() would back the
-        # already-cleared queue up over the one d!restore reloads
+        # so not here as well: a second udisconnect() would be redundant
         await ctx.bot.sessions.reset(ctx.guild, "reset command")
         if was_connected:
             # bot was connected and need some rest
