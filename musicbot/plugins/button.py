@@ -4,11 +4,12 @@ from musicbot import admission, linkutils, loader, utils
 from musicbot.message_link import gate_or_refuse
 from musicbot.bot import MusicBot
 from musicbot.outcome import send_outcome
+from musicbot.urltext import SiteTypes, get_urls, normalize_track
 
 SUPPORTED_SITES = (
-    linkutils.SiteTypes.SPOTIFY,
-    linkutils.SiteTypes.YT_DLP,
-    linkutils.SiteTypes.SHORT_LINK,
+    SiteTypes.SPOTIFY,
+    SiteTypes.YT_DLP,
+    SiteTypes.SHORT_LINK,
 )
 
 
@@ -18,7 +19,7 @@ class Button(commands.Cog):
 
     @staticmethod
     def get_links(text: str):
-        links = map(linkutils.normalize_track, linkutils.get_urls(text))
+        links = map(normalize_track, get_urls(text))
         return [
             link
             for link in links
@@ -38,6 +39,10 @@ class Button(commands.Cog):
         button = sett.button_emote
 
         if not button:
+            return
+
+        # a click anywhere else would be refused
+        if not admission.command_channel_allows(sett, message.channel.id):
             return
 
         emoji = utils.get_emoji(self.bot, button)

@@ -198,7 +198,8 @@ class StubbedSleep:
 def no_sleep(monkeypatch):
     """Stubs `asyncio.sleep`; time is a boundary. Its uses: a move's
     one-second wait, the reset command's one-second wait after it disposes
-    of a connected controller, and the session stop's grace wait.
+    of a connected controller, the session stop's grace wait, and the
+    ten-second reconnect wait after the bot's removal from voice.
     Returns a `StubbedSleep`: `count` stubbed sleeps, and an optional
     `hook` called on each."""
     stub = StubbedSleep()
@@ -210,3 +211,43 @@ def no_sleep(monkeypatch):
 
     monkeypatch.setattr(asyncio, "sleep", sleep)
     return stub
+
+
+@pytest.fixture
+def instant_sleep(monkeypatch):
+    """Makes every sleep take one real loop turn, so other tasks run
+    inside a wait. Returns the list of the seconds asked for, without
+    the zero-second sleeps tests yield with."""
+    asked = []
+    real_sleep = asyncio.sleep
+
+    async def sleep(seconds):
+        if seconds > 0:
+            asked.append(seconds)
+        await real_sleep(0)
+
+    monkeypatch.setattr(asyncio, "sleep", sleep)
+    return asked
+
+
+@pytest.fixture(scope="session")
+def lifecycle(tmp_path_factory):
+    """What the one run of the lifecycle probe observed.
+
+    Here rather than in test_import_inert.py, because test_loader_lanes
+    reads it too: a session fixture imported into a second module is
+    registered again there, and the probe would run twice.
+    """
+    from test_import_inert import (
+        LIFECYCLE_PROBE,
+        _observed,
+        _run_in_fresh_interpreter,
+    )
+
+    return _observed(
+        _run_in_fresh_interpreter(
+            tmp_path_factory.mktemp("lifecycle"),
+            LIFECYCLE_PROBE,
+            as_file=True,
+        )
+    )

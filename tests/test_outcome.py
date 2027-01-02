@@ -4,10 +4,10 @@ import pytest
 
 from config import config
 from musicbot import outcome as outcome_module
-from musicbot.linkutils import SiteTypes
 from musicbot.outcome import EnqueueOutcome, OutcomeKind, render, send_outcome
 from musicbot.song import Song
 from musicbot.truncation import Truncation, TruncationReason
+from musicbot.urltext import SiteTypes
 
 from helpers import imported_names, plain_song, run
 

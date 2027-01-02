@@ -18,7 +18,11 @@ from discord.ext.commands.view import StringView
 
 from config import config
 from musicbot.commands.general import General
-from musicbot.settings import SETTINGS, ConversionErrorText, SettingsEmbed
+from musicbot.setting_descriptors import (
+    SETTINGS,
+    ConversionErrorText,
+    SettingsEmbed,
+)
 from setting_fakes import (
     FakeMessage,
     fake_author,
