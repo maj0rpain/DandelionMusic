@@ -7,8 +7,8 @@ import pytest
 
 from config import config
 from musicbot import linkutils, loader
-from musicbot.linkutils import SiteTypes
 from musicbot.loader import SongError
+from musicbot.urltext import SiteTypes
 from helpers import run
 
 

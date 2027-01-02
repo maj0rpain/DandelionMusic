@@ -24,16 +24,15 @@ from musicbot.linkutils import (
     YT_IE,
     YT_SEARCH_IE,
     ExtractorT,
-    SiteTypes,
     SpotifyTrack,
     SpotifyTracks,
     fetch_spotify,
     identify_url,
-    normalize_track,
     resolve_redirects,
     init as init_session,
     stop as stop_session,
 )
+from musicbot.urltext import SiteTypes, normalize_track
 
 _context = mp_context("spawn")
 
