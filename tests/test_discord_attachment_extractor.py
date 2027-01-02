@@ -3,6 +3,7 @@ import sys
 import pytest
 from yt_dlp.utils import DownloadError
 
+from musicbot import worker_context
 from musicbot.yt_dlp_plugins.extractor import discord as extractor
 from message_link_fakes import (
     FakeHTTPClient,
@@ -24,13 +25,8 @@ def exit_handlers(monkeypatch, worker_loop):
 
 
 def extract(admitted=URL, url=URL):
-    from musicbot import loader
-
-    loader._admitted_link = admitted
-    try:
+    with worker_context.admitting(admitted):
         return extractor.DiscordAttachmentsIE()._real_extract(url)
-    finally:
-        loader._admitted_link = None
 
 
 def test_two_extractions_log_in_once_and_fetch_by_ids(exit_handlers):
