@@ -136,14 +136,7 @@ def _open_direct(song: "Song"):
         # each hop, and hands ffmpeg the final URL. Accepted residual:
         # a server may still redirect ffmpeg's own later request
         # differently from the check (time-of-check/time-of-use), and
-        # the host rule is text-only (no DNS lookup). Transitional
-        # residual (#1406): a custom song restored from a playlist
-        # backup written before this change keeps the typed URL as its
-        # stream URL, and plays it unchecked only while loader.preload
-        # still counts it current: its expire= is beyond
-        # EXPIRY_MARGIN or, with no usable expire=, its extraction
-        # stamp is younger than UNKNOWN_EXPIRY_MAX_AGE. After that,
-        # preload re-loads it through the checked redirect follower.
+        # the host rule is text-only (no DNS lookup).
         protocols = ",".join((*ALLOWED_REMOTE_SCHEMES, "tcp", "tls", "crypto"))
         before_options = (
             f"-protocol_whitelist {protocols} "
