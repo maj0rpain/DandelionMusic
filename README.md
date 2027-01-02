@@ -325,7 +325,7 @@ d!guild_whitelist / d!gw
 * Owner only. Manages the guilds the bot may stay in; use it instead of the `GUILD_WHITELIST` environment variable.
     - `d!guild_whitelist show` / `d!gw show`: lists the whitelisted guilds
     - `d!guild_whitelist add (guild id)` / `d!gw add (guild id)`: adds a guild
-    - `d!guild_whitelist remove (guild id)` / `d!gw remove (guild id)`: removes a guild (the bot leaves it)
+    - `d!guild_whitelist remove (guild id)` / `d!gw remove (guild id)`: removes a guild (the bot leaves it, unless it was the last one: an empty whitelist is disabled and admits every guild)
 
 ```
 d!help [command]
