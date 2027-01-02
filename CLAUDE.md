@@ -44,7 +44,8 @@ Setup: copy `.env.sample` to `.env`; `BOT_TOKEN` is required.
 - `musicbot/duration.py` - `whole_seconds`, the one whole-seconds duration rule (`None` for a missing or exactly-zero length, else `round`), shared by `Song` and `audiotags`; imports nothing from the project.
 - `musicbot/library_display.py` - the library display helpers: `KIND_EMOJI` and `trim()` (UTF-16 code units), which the browser and the search results share, and `NAME_TITLE_LIMIT`, the browse title's trim limit; Discord-free, imports nothing from the project.
 - `musicbot/views.py` - `OwnedView`: a single-owner view's owner check, silent refusal, message and message edit; `SearchView`, `LibraryView` and `SimplePaginator` (`d!playlist show`'s Prev/Next listing) subclass it. `MusicButton`: the admission-checked button the player panel and search picks use. `admit_click`: turns a click into an admitted context and controller, shared by `MusicButton` and the library picks.
-- `musicbot/settings.py` - SQLAlchemy models, auto-migrations; the `SETTINGS` table of `SettingDescriptor`s is the single place a guild setting is described (its column aside): it drives defaults, conversion, the `d!setting show` embed and the generated `d!setting` subcommands.
+- `musicbot/settings.py` - the database schema (SQLAlchemy models) and the auto-migrations (`run_migrations`); imports nothing from `discord` or `musicbot`.
+- `musicbot/setting_descriptors.py` - everything about guild settings but their table: the `SETTINGS` table of `SettingDescriptor`s is the single place a guild setting is described (its column aside): it drives defaults, conversion, the `d!setting show` embed (`format_settings`) and the generated `d!setting` subcommands. Also loads guilds' settings, creating the missing rows (`load_many`), and writes them (`update_setting`, `reset_setting`).
 - `musicbot/guild_whitelist.py` - the guild whitelist: admission (`load` -> `Whitelist.admits`), `add`/`remove` returning a `WhitelistChange` (outcome and guilds to leave), and the one-time `GUILD_WHITELIST` env import; the `WhitelistedGuild` table stays in `settings.py`.
 - `musicbot/commands/` - the `music`, `general`, `developer` cogs.
 - `musicbot/plugins/button.py` - optional reaction-button plugin (`ENABLE_BUTTON_PLUGIN`).
@@ -63,6 +64,7 @@ Setup: copy `.env.sample` to `.env`; `BOT_TOKEN` is required.
 - `musicbot/urltext.py` imports only the standard library and `FILE_SCHEME` from `musicbot.library` (`tests/test_urltext.py` asserts it) - don't add imports from the project or third parties.
 - `musicbot/linkutils.py` imports nothing from `musicbot.loader` (`tests/test_linkutils.py` asserts it) - don't add that import.
 - `musicbot/message_link.py` imports nothing from `musicbot.loader` or `musicbot.linkutils` at module level (`tests/test_message_link.py` asserts it) - don't add those imports.
+- `musicbot/settings.py` imports nothing from `discord` or `musicbot` (`tests/test_migrations.py` asserts it) - don't add those imports.
 
 ## Agent skills
 
