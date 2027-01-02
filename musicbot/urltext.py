@@ -35,8 +35,9 @@ spotify_regex = re.compile(
 )
 
 # The only schemes of remote media the bot fetches; read by identify_url's
-# custom-link check, the redirect check in _follow (short links, custom
-# links and page fetches) and the ffmpeg remote protocol whitelist.
+# single-URL check (extractor and custom links), the redirect check in
+# _follow (short links, custom links and page fetches) and the ffmpeg
+# remote protocol whitelist.
 ALLOWED_REMOTE_SCHEMES = ("http", "https")
 
 
