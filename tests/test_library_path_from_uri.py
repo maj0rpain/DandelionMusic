@@ -79,3 +79,15 @@ def test_windows_unc_root_refusals(uri):
 def test_posix_backslash_is_an_ordinary_filename_character():
     uri = "file:///srv/music/A/B/a%5Cb.mp3"
     assert library_path_from_uri(uri, POSIX) == POSIX / "A" / "B" / "a\\b.mp3"
+
+
+@pytest.mark.parametrize(
+    "uri",
+    [
+        "file:///C|/Music/A/B/t.mp3",
+        "file:///C%7C/Music/A/B/t.mp3",
+    ],
+)
+def test_posix_root_starting_with_a_drive_bar_segment_is_accepted(uri):
+    root = PurePosixPath("/C|/Music")
+    assert library_path_from_uri(uri, root) == root / "A" / "B" / "t.mp3"
