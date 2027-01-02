@@ -8,7 +8,7 @@ import pytest
 from musicbot import loader, worker_context
 from musicbot.message_link import CheckedTrack
 from helpers import attribute_names, imported_names, run
-from message_link_fakes import LINK, gated_track
+from message_link_fakes import CHANNEL_ID, FOREIGN_LINK, LINK, gated_track
 
 TRACK = "https://example.invalid/track"
 
@@ -43,7 +43,15 @@ def test_a_checked_track_equals_itself_after_a_pickle_round_trip():
         (LINK, f"  {LINK}. ", True),
         (LINK, "https://example.invalid/a.mp3", True),
         (LINK, LINK[:-1] + "6", False),
-        (LINK, LINK.replace("//", "//canary."), False),
+        (LINK, f"{LINK}6", False),
+        (LINK, LINK.replace(f"/{CHANNEL_ID}/", "/78/"), False),
+        (LINK, FOREIGN_LINK, False),
+        (LINK, LINK.replace("//", "//canary."), True),
+        (LINK.replace("//", "//canary."), LINK, True),
+        (LINK, f"{LINK}#attachment=9", True),
+        (f"{LINK}#attachment=9", f"{LINK}#attachment=10", True),
+        (LINK, f"{LINK[:-1]}6#attachment=9", False),
+        (None, f"{LINK}#attachment=9", False),
         (None, LINK, False),
         (None, "https://example.invalid/a.mp3", True),
     ],

@@ -487,6 +487,12 @@ def get_ie(url: str) -> Optional[ExtractorT]:
     return None
 
 
+def has_supported_extension(name: str) -> bool:
+    """The one supported-extension rule: whether a file name or a URL's
+    path ends in one of SUPPORTED_EXTENSIONS, in any letter case."""
+    return name.lower().endswith(config.SUPPORTED_EXTENSIONS)
+
+
 def _is_search_extractor(ie: Optional[ExtractorT]) -> bool:
     """Whether ie is of yt-dlp's search-extractor family. A lazy class
     does not subclass the real base class, only its lazy stand-in."""
@@ -530,7 +536,7 @@ def identify_url(url: str) -> Union[SiteTypes, ExtractorT]:
     if ie := get_ie(url):
         return ie
 
-    if parsed.path.lower().endswith(config.SUPPORTED_EXTENSIONS):
+    if has_supported_extension(parsed.path):
         return SiteTypes.CUSTOM
 
     # If no match
