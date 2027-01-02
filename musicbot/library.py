@@ -539,10 +539,10 @@ def library_path_from_uri(uri: str, root: PurePath) -> Optional[PurePath]:
     `localhost` authority takes a drive URI (`file:///C:/...`, the
     `/` before the drive dropped); any other authority is a UNC host
     (`file://nas/share/...` is `\\nas\share\...`, never with a drive
-    after it); `/` and `\` both separate segments; and comparison
-    ignores case. Refused on both: a remainder that still starts with
-    `//` once the authority is stripped, the drive-bar form (`C|`,
-    also encoded) and a `.` or `..` segment.
+    after it); the drive-bar form (`C|`, also encoded) is refused; `/`
+    and `\` both separate segments; and comparison ignores case.
+    Refused on both: a remainder that still starts with `//` once the
+    authority is stripped, and a `.` or `..` segment.
 
     Containment is lexical, on the path as written, not on its
     resolved target. Symlinks under the library root are trusted as
