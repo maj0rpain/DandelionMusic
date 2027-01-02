@@ -4,9 +4,12 @@ lane's worker for long.
 Song loading is called directly with Spotify failures faked; the
 Spotify session is driven against a local server that always answers
 429 with a huge Retry-After, with urllib3's sleep recorded; and
-get_session()'s timeout is read off the session it returns.
+get_session()'s timeout is read off the session it returns. HTTP_TIMEOUT
+bounds one request, not a whole redirect follow or Spotify lookup: those
+outlast it here and still load.
 """
 
+import asyncio
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -14,12 +17,14 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 import aiohttp
 import pytest
 import requests
+from bs4 import BeautifulSoup
 from spotipy import Spotify
 from spotipy.exceptions import SpotifyException, SpotifyOauthError
 
 from config import config
 from musicbot import linkutils, loader
 from musicbot.loader import SongError
+from musicbot.yt_dlp_plugins.extractor.suno import SunoAIIE
 from helpers import run
 
 TRACK = "https://open.spotify.com/track/abc123"
@@ -165,3 +170,57 @@ def test_every_http_session_has_the_total_timeout(no_sleep):
             await linkutils.stop()
 
     assert run(scenario()) == linkutils.HTTP_TIMEOUT
+
+
+@pytest.fixture
+def outlasting(monkeypatch, worker_loop):
+    """Patches a module's coroutine function with a fake that answers
+    `result` only after the (shortened) HTTP time limit has passed."""
+    limit = 0.01
+    monkeypatch.setattr(linkutils, "HTTP_TIMEOUT", limit)
+
+    def patch(module, name, result):
+        async def answer_late(url):
+            await asyncio.sleep(limit * 5)
+            return result
+
+        monkeypatch.setattr(module, name, answer_late)
+
+    return patch
+
+
+def test_a_slow_short_link_follow_still_loads(monkeypatch, outlasting):
+    resolved = "https://soundcloud.com/artist/track"
+    outlasting(loader, "resolve_redirects", resolved)
+    monkeypatch.setattr(loader, "extract_info", lambda url, ie: {"url": "s"})
+    song = loader._load_song("https://on.soundcloud.com/AbC123").songs[0]
+    assert song.webpage_url == resolved
+
+
+def test_a_slow_custom_link_follow_still_loads(outlasting):
+    final = "https://cdn.example/signed/abc123"
+    outlasting(loader, "resolve_redirects", final)
+    song = loader._load_song("https://public.example/song.mp3").songs[0]
+    assert song.url == final
+
+
+def test_a_slow_spotify_fetch_still_loads(outlasting):
+    links = ["https://open.spotify.com/track/1"]
+    outlasting(loader, "fetch_spotify", linkutils.SpotifyTracks(links, None))
+    result = loader._load_song("https://open.spotify.com/playlist/p")
+    assert [song.webpage_url for song in result.songs] == links
+
+
+def test_a_slow_suno_page_fetch_still_loads(outlasting):
+    page = BeautifulSoup(
+        "<title>Tune | Suno</title>"
+        '<meta property="og:audio" content="https://cdn.example/a.mp3">'
+        '<meta property="og:image" content="https://cdn.example/a.png">',
+        "html.parser",
+    )
+    outlasting(linkutils, "get_soup", page)
+    info = SunoAIIE()._real_extract("https://suno.com/song/abc123")
+    assert (info["url"], info["title"]) == (
+        "https://cdn.example/a.mp3",
+        "Tune",
+    )
