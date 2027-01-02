@@ -196,7 +196,9 @@ class StubbedSleep:
 
 @pytest.fixture
 def no_sleep(monkeypatch):
-    """A move waits a second before returning; time is a boundary.
+    """Stubs `asyncio.sleep`; time is a boundary. Its uses: a move's
+    one-second wait, the reset command's one-second wait after it disposes
+    of a connected controller, and the session stop's grace wait.
     Returns a `StubbedSleep`: `count` stubbed sleeps, and an optional
     `hook` called on each."""
     stub = StubbedSleep()
