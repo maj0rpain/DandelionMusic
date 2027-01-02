@@ -4,7 +4,7 @@ from musicbot import admission, linkutils, loader
 from musicbot.message_link import gate_or_refuse
 from musicbot.bot import MusicBot
 from musicbot.outcome import send_outcome
-from musicbot.settings import get_emoji
+from musicbot.setting_descriptors import get_emoji
 from musicbot.urltext import SiteTypes, get_urls, normalize_track
 
 SUPPORTED_SITES = (

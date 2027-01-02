@@ -16,7 +16,14 @@ from musicbot.admission import (
     settings_admin_check,
 )
 from musicbot.bot import MusicBot
-from musicbot.settings import SETTINGS, ConversionError, SettingDescriptor
+from musicbot.setting_descriptors import (
+    SETTINGS,
+    ConversionError,
+    SettingDescriptor,
+    format_settings,
+    reset_setting,
+    update_setting,
+)
 
 # the group's default subcommand, and the one word that is not an
 # unknown setting
@@ -50,7 +57,7 @@ async def _apply_setting(ctx, descriptor: SettingDescriptor, value):
     sett = get_settings(ctx)
     failure = config.SETTING_UPDATE_FAILED.format(descriptor.name)
     if value is None:
-        if not await sett.reset_setting(descriptor, ctx):
+        if not await reset_setting(sett, descriptor, ctx):
             await ctx.send(failure)
             return
         await ctx.send(
@@ -60,7 +67,7 @@ async def _apply_setting(ctx, descriptor: SettingDescriptor, value):
         )
         return
     try:
-        updated = await sett.update_setting(descriptor, value, ctx)
+        updated = await update_setting(sett, descriptor, value, ctx)
     except ConversionError as e:
         await ctx.send(config.SETTING_CONVERSION_FAILED.format(e))
         return
@@ -204,7 +211,7 @@ class General(commands.Cog):
         if word is not None and word != SHOW_SUBCOMMAND:
             raise CheckError(config.UNKNOWN_SETTING.format(word))
         sett = get_settings(ctx)
-        await ctx.send(embed=sett.format(ctx))
+        await ctx.send(embed=format_settings(sett, ctx))
 
     for _descriptor in SETTINGS.values():
         vars()[f"_set_{_descriptor.name}"] = _settings.command(

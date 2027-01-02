@@ -12,9 +12,9 @@ from musicbot.truncation import Truncation
 from musicbot.urltext import SiteTypes, bare_url
 
 if TYPE_CHECKING:
-    # type-only: only annotations use the name, and a runtime import
-    # would load the settings module and its database libraries wherever
-    # a song is used, the loader's workers included
+    # type-only: only annotations use the name, and the loader's worker
+    # processes import this module: a runtime import would load
+    # SQLAlchemy and Alembic in each of them
     from musicbot.playlists import SavedEntry
 
 

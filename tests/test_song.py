@@ -7,10 +7,13 @@ import pytest
 
 from config import config
 
+from musicbot import song as song_module
 from musicbot.playlists import PlaylistRef, SavedEntry
 from musicbot.settings import SavedPlaylist
 from musicbot.song import LoadResult, Song, songs_embed
 from musicbot.urltext import SiteTypes
+
+from helpers import imported_names
 
 URL = "https://example.invalid/track"
 
@@ -230,3 +233,13 @@ def test_songs_embed_numbers_songs_and_links_all_but_local_ones():
         ("2.", "[example.com/b?x=1](https://example.com/b?x=1)"),
         ("3.", "A local tune"),
     ]
+
+
+def test_song_imports_playlists_for_type_checking_only():
+    # a relative import is reported without the `musicbot` root:
+    # `from .playlists import x` as "playlists", `from . import
+    # playlists` as ".playlists"
+    for name in imported_names(song_module, skip_type_checking=True):
+        parts = name.lstrip(".").split(".")
+        assert parts[:2] != ["musicbot", "playlists"], name
+        assert parts[0] != "playlists", name
