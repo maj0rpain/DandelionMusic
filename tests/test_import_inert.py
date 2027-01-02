@@ -1,9 +1,9 @@
 """Importing musicbot changes no process-global state; the loader's
 process-wide setup happens only through its explicit init()/shutdown().
 
-Each check runs in a fresh interpreter, so modules a previous test
-imported - and state a previous test set up - cannot hide what a bare
-import does.
+The checks read their values from three probes, each run in its own
+fresh interpreter, so modules a previous test imported - and state a
+previous test set up - cannot hide what a bare import does.
 """
 
 import json
@@ -479,11 +479,10 @@ def test_probe_and_its_workers_resolve_no_dotenv(request, as_file):
     # each case asks only for its own probe's run
     if as_file:
         observed = request.getfixturevalue("lifecycle")
-    else:
-        observed = _observed(request.getfixturevalue("import_result"))
-    assert observed["env_path"] == os.devnull
-    if as_file:
         assert observed["worker_env_paths"] == {
             "load": os.devnull,
             "preload": os.devnull,
         }
+    else:
+        observed = _observed(request.getfixturevalue("import_result"))
+    assert observed["env_path"] == os.devnull
