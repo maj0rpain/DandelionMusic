@@ -85,8 +85,8 @@ from pathlib import Path
 
 from config import config
 from musicbot import loader
-from musicbot.linkutils import SiteTypes
 from musicbot.song import Song
+from musicbot.urltext import SiteTypes
 
 LOAD, PRELOAD = loader.Lane.LOAD, loader.Lane.PRELOAD
 

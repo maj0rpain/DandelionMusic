@@ -1,10 +1,13 @@
 """Controller helpers the controller test modules share.
 
 Built for tests that go through the `controller` fixture
-(tests/conftest.py, on tests/controller_seam.py).
+(tests/conftest.py, on tests/controller_seam.py). The ffmpeg and
+download fakes (`_fake_ffmpeg`, `_recording_downloads`) also serve tests
+with no controller.
 """
 
 import asyncio
+import importlib
 import inspect
 import pickle
 import sys
@@ -12,7 +15,7 @@ import types
 
 from musicbot.library import LocalTrack
 
-from discord_fakes import admission_without_join
+from discord_fakes import admission_without_join, shared_cog
 from helpers import run
 
 
@@ -32,10 +35,13 @@ async def _settle(controller=None):
 
 
 def _songs(controller, *titles):
+    # imported now, so it is the one the controller under the seam uses
+    from musicbot.linkutils import SiteTypes
+
     ac = sys.modules[type(controller).__module__]
     songs = [
         ac.Song(
-            ac.SiteTypes.YT_DLP,
+            SiteTypes.YT_DLP,
             f"https://example.invalid/{title}",
             url=f"https://stream.invalid/{title}",
             title=title,
@@ -123,6 +129,12 @@ class FakeDownload:
         self.waited = True
 
 
+def _audio_source_module():
+    """The `musicbot.audio_source` the code under test calls, looked up
+    now: under the controller seam it may be a fresh import."""
+    return importlib.import_module("musicbot.audio_source")
+
+
 def _recording_downloads(monkeypatch):
     """Fakes the yt-dlp process start and returns the list of every
     FakeDownload started, in order, to assert killed/waited on."""
@@ -132,22 +144,20 @@ def _recording_downloads(monkeypatch):
         started.append(FakeDownload(download_info))
         return started[-1]
 
-    monkeypatch.setattr(
-        sys.modules["musicbot.audiocontroller"], "_start_download", start
-    )
+    monkeypatch.setattr(_audio_source_module(), "_start_download", start)
     return started
 
 
 def _fake_ffmpeg(monkeypatch):
     import discord
 
-    ac = sys.modules["musicbot.audiocontroller"]
-    monkeypatch.setattr(ac, "_start_download", FakeDownload)
+    audio_source = _audio_source_module()
+    monkeypatch.setattr(audio_source, "_start_download", FakeDownload)
 
     fake = type("FakeFFmpeg", (_FakeFFmpeg, discord.AudioSource), {})
     monkeypatch.setattr(discord, "FFmpegPCMAudio", fake)
     # a piped song's ffmpeg reads the download's stdout as its stdin
-    monkeypatch.setattr(ac, "_piped_ffmpeg", fake)
+    monkeypatch.setattr(audio_source, "_piped_ffmpeg", fake)
 
 
 def _backup_path(controller, tmp_path):
@@ -255,6 +265,37 @@ def command_ctx(
         ),
     )
     return ctx, sent
+
+
+def shown_playlist_pages(monkeypatch, entries, playlist="p"):
+    """The pages `d!playlist show` hands the paginator for a saved
+    playlist of `entries`, each a `(url, title)`."""
+    from musicbot import playlists
+    from musicbot.commands import music
+
+    contents = playlists.PlaylistContents(
+        playlists.PlaylistRef("1", playlist),
+        [playlists.PlaylistEntry(url, title) for url, title in entries],
+    )
+
+    async def get(session_factory, ref):
+        return contents
+
+    shown = []
+
+    class Paginator:
+        def __init__(self, ctx, pages):
+            shown.extend(pages)
+
+        async def send(self):
+            pass
+
+    monkeypatch.setattr(playlists, "get", get)
+    monkeypatch.setattr(music, "SimplePaginator", Paginator)
+    ctx, _ = command_ctx()
+    cog = shared_cog(music.Music)
+    run(music.Music._playlist_show.callback(cog, ctx, playlist))
+    return shown
 
 
 def _local_batch(

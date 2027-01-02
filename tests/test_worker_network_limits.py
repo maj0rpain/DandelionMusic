@@ -84,7 +84,11 @@ class _Always429(BaseHTTPRequestHandler):
 def rate_limiting_server():
     _Always429.hits = 0
     server = HTTPServer(("127.0.0.1", 0), _Always429)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread = threading.Thread(
+        target=server.serve_forever,
+        kwargs={"poll_interval": 0.01},
+        daemon=True,
+    )
     thread.start()
     yield f"http://127.0.0.1:{server.server_port}/"
     server.shutdown()
@@ -158,7 +162,7 @@ def test_build_spotify_api_returns_none_when_construction_fails(
     assert linkutils.build_spotify_api("id", "secret") is None
 
 
-def test_every_http_session_has_the_total_timeout():
+def test_every_http_session_has_the_total_timeout(no_sleep):
     async def scenario():
         try:
             return linkutils.get_session().timeout.total

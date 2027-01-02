@@ -18,7 +18,12 @@ from discord.ext.commands.view import StringView
 
 from config import config
 from musicbot.commands.general import General
-from musicbot.settings import SETTINGS, ConversionErrorText, SettingsEmbed
+from musicbot.setting_descriptors import (
+    SETTINGS,
+    ConversionErrorText,
+    SettingsEmbed,
+)
+from discord_fakes import shared_cog
 from setting_fakes import (
     FakeMessage,
     fake_author,
@@ -57,7 +62,7 @@ NO_VALUE = object()
 def invoke_setting(name, arg, sett, message=None):
     """Runs the subcommand; with `arg` left as `NO_VALUE` it is called
     without a value, which resets the setting."""
-    cog = General(None)
+    cog = shared_cog(General)
     sent = []
     ctx = fake_ctx(sent, sett, message)
     args = () if arg is NO_VALUE else (arg,)
@@ -90,7 +95,7 @@ ARGS = {
 
 
 def test_the_subcommands_are_exactly_the_described_settings():
-    names = {c.name for c in setting_group(General(None)).commands}
+    names = {c.name for c in setting_group(shared_cog(General)).commands}
 
     assert set(SETTINGS) == names
 
@@ -263,7 +268,7 @@ THREADS = [
 def test_the_slash_subcommand_takes_its_documented_parameter(
     name, param, option_type, channel_types
 ):
-    group = setting_group(General(None)).app_command
+    group = setting_group(shared_cog(General)).app_command
 
     [parameter] = group.get_command(name).parameters
 
@@ -285,7 +290,7 @@ def test_a_slash_subcommand_takes_its_value_by_parameter_name(
     name, param, arg
 ):
     "A slash command passes its options to the callback by keyword"
-    cog = General(None)
+    cog = shared_cog(General)
     sett = stored_settings()
     sent = []
 
@@ -385,14 +390,14 @@ def test_a_prefix_subcommand_converts_its_argument(
 def test_every_generated_subcommand_takes_only_its_value_parameter():
     """discord.py skips `self` only when it reads the callback as a
     method, so a subcommand left unqualified would also take `self`"""
-    for command in setting_group(General(None)).commands:
+    for command in setting_group(shared_cog(General)).commands:
         assert list(command.clean_params) == [
             SETTINGS[command.name].param_name
         ]
 
 
 def bound_subcommand(name):
-    cog = General(None)
+    cog = shared_cog(General)
     command = subcommand(cog, name)
     command.cog = cog  # as bot.add_cog() binds it
     return command
@@ -455,7 +460,7 @@ def test_a_prefix_value_that_does_not_convert_is_not_a_reset():
 
 @pytest.mark.parametrize("name", list(ARGS))
 def test_a_slash_subcommand_value_is_optional(name):
-    group = setting_group(General(None)).app_command
+    group = setting_group(shared_cog(General)).app_command
 
     [parameter] = group.get_command(name).parameters
 
@@ -463,7 +468,7 @@ def test_a_slash_subcommand_value_is_optional(name):
 
 
 def test_the_generated_annotation_is_not_optional():
-    for command in setting_group(General(None)).commands:
+    for command in setting_group(shared_cog(General)).commands:
         annotation = command.callback.__annotations__[
             SETTINGS[command.name].param_name
         ]

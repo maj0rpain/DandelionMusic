@@ -44,8 +44,9 @@ from discord_fakes import (
     admission_settings,
     http_error,
     make_bot,
+    shared_cog,
 )
-from helpers import attribute_names, imported_names, run
+from helpers import attribute_names, imported_names, run, utf16_units
 from library_fakes import external_stats, library_song
 
 INDEX = {
@@ -947,10 +948,6 @@ def test_failed_defer_leaves_cursor_unchanged(click, error, monkeypatch):
     assert resolved == []
 
 
-def utf16_units(text):
-    return len(text.encode("utf-16-le")) // 2
-
-
 def has_lone_surrogate(text):
     try:
         text.encode("utf-16-le")
@@ -1311,7 +1308,7 @@ def test_first_message_is_drawn_from_one_frame(monkeypatch):
 
     run(
         library_commands.Library._library_browse.callback(
-            library_commands.Library(None), ctx
+            shared_cog(library_commands.Library), ctx
         )
     )
 

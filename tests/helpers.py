@@ -1,9 +1,10 @@
 """The suite's generic shared helpers: the bounded `run(coro)`,
-`Hold`, `FakeClock`, `plain_song`, `REPO_ROOT`, `COOKIES_HEADING` and the four
-import-reading helpers `imported_names`, `imported_roots`,
-`type_checking_imports` and `attribute_names`. `dockerfile_commands` (the
-Dockerfile reader) and `shell_commands` (the shell-command splitter) are
-readers, not import-reading helpers."""
+`Hold`, `FakeClock`, `plain_song`, `utf16_units`, `REPO_ROOT`,
+`COOKIES_HEADING` and the five import-reading helpers `imported_names`,
+`imported_roots`, `names_taken_from`, `type_checking_imports` and
+`attribute_names`. `dockerfile_commands` (the Dockerfile reader) and
+`shell_commands` (the shell-command splitter) are readers, not
+import-reading helpers."""
 
 import ast
 import asyncio
@@ -11,8 +12,8 @@ import re
 from collections.abc import Mapping
 from pathlib import Path
 
-from musicbot.linkutils import SiteTypes
 from musicbot.song import Song
+from musicbot.urltext import SiteTypes
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 COOKIES_HEADING = "Custom Cookies"
@@ -35,6 +36,11 @@ def plain_song(title="a"):
     return Song(
         SiteTypes.YT_DLP, f"https://example.invalid/{title}", title=title
     )
+
+
+def utf16_units(text):
+    """The text's length as Discord's limits count it."""
+    return len(text.encode("utf-16-le")) // 2
 
 
 class Hold:
@@ -122,6 +128,26 @@ def imported_roots(
             module_level_only=module_level_only,
         )
     }
+
+
+def names_taken_from(module, source) -> set[str]:
+    """What the module's source takes from the module `source`, a full
+    dotted name.
+
+    Each `from source import n` gives `n`. Importing `source` itself
+    (`import source`, or `from` its package), under an alias or not,
+    gives `source`, since every name in it is then within reach.
+    """
+    taken = set()
+    for node in ast.walk(_parse_module_source(module)):
+        if isinstance(node, ast.Import):
+            taken.update(a.name for a in node.names if a.name == source)
+        elif isinstance(node, ast.ImportFrom) and node.module == source:
+            taken.update(a.name for a in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            pairs = {f"{node.module}.{a.name}" for a in node.names}
+            taken.update(pairs & {source})
+    return taken
 
 
 def type_checking_imports(module) -> list[str]:

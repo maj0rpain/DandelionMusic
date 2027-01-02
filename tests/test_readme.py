@@ -9,8 +9,9 @@ from musicbot.commands.developer import Developer
 from musicbot.commands.general import General
 from musicbot.commands.library import Library
 from musicbot.commands.music import Music
-from musicbot.settings import SettingsEmbed
+from musicbot.setting_descriptors import SettingsEmbed
 
+from discord_fakes import shared_cog
 from helpers import COOKIES_HEADING, REPO_ROOT
 
 README = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
@@ -19,8 +20,9 @@ UPSTREAM = "solaluset/DandelionMusic"
 
 def _commands():
     top = [help_command]
-    for cog in (Music, General, Library, Developer):
-        top += cog(None).get_commands()
+    shared = [shared_cog(cls) for cls in (Music, General, Library)]
+    for cog in (*shared, Developer(None)):
+        top += cog.get_commands()
     return top
 
 

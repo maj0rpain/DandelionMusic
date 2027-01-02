@@ -7,6 +7,7 @@ whitelist, which the database owns instead.
 
 import re
 import shlex
+from functools import cache
 from pathlib import Path
 
 import jsonc
@@ -74,6 +75,10 @@ class TestGetEnvVar:
         ("weird+driver://h/d", ("weird+driver://h/d", "driver")),
         ("postgresql://h/d", ("postgresql+asyncpg://h/d", "asyncpg")),
         ("postgres+asyncpg://h/d", ("postgresql+asyncpg://h/d", "asyncpg")),
+        (
+            "postgres+asyncpg://asyncpg:asyncpg@h/db",
+            ("postgresql+asyncpg://asyncpg:asyncpg@h/db", "asyncpg"),
+        ),
         ("mysql+aiomysql://h/d", ("mysql+aiomysql://h/d", "aiomysql")),
     ],
 )
@@ -110,15 +115,6 @@ def test_config_normalises_a_postgresql_url(config_factory):
     )
     assert config.DATABASE == "postgresql+asyncpg://u:p@h/db"
     assert config.DATABASE_LIBRARY_NAME == "asyncpg"
-
-
-def test_config_keeps_the_rest_of_the_url_when_naming_the_driver(
-    config_factory,
-):
-    config = config_factory(
-        SECRETS_ENV + "DATABASE_URL=postgres+asyncpg://asyncpg:asyncpg@h/db\n"
-    )
-    assert config.DATABASE == "postgresql+asyncpg://asyncpg:asyncpg@h/db"
 
 
 def test_config_rejects_a_driver_that_is_not_a_valid_requirement(
@@ -183,6 +179,13 @@ def test_dockerfile_copies_source_only_after_dependencies():
         if c.startswith("COPY ") and "--from=" not in c
     ]
     assert early_copies == [["pyproject.toml", "uv.lock"]]
+
+
+def test_dockerfile_stops_the_container_with_sigint():
+    stop_signals = [
+        c for c in dockerfile_commands() if c.split()[0] == "STOPSIGNAL"
+    ]
+    assert stop_signals == ["STOPSIGNAL SIGINT"]
 
 
 def _image_tag(image):
@@ -309,6 +312,8 @@ def test_dockerfile_compiles_before_switching_user():
     assert all(i < first_user for i in _compileall_indices(commands))
 
 
+# The cached result is shared between tests: never mutate it.
+@cache
 def _compose_services():
     import yaml
 
@@ -318,6 +323,11 @@ def _compose_services():
 
 def test_compose_bgutil_provider_publishes_no_host_port():
     assert "ports" not in _compose_services()["bgutil-provider"]
+
+
+def test_compose_keeps_the_stop_signal_of_the_image():
+    doybot = _compose_services()["doybot"]
+    assert doybot.get("stop_signal", "SIGINT") == "SIGINT"
 
 
 def test_compose_library_mount_defaults_to_relative_music_dir():

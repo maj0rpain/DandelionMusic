@@ -5,7 +5,7 @@ guild.
 The extractor imports `MESSAGE_LINK_PATTERN` at module level and the
 loader loads the extractors through `musicbot.linkutils`, so this module
 imports nothing from `musicbot.loader` or `musicbot.linkutils` at module
-level (`SongError` and `normalize_track` are imported inside the check).
+level (only `SongError` is imported inside the check).
 """
 
 import re
@@ -15,6 +15,7 @@ from typing import Optional
 import discord
 
 from config import config
+from musicbot.urltext import normalize_track
 
 MESSAGE_LINK_PATTERN = (
     r"^https?://(?:canary\.)?discord\.com"
@@ -46,8 +47,6 @@ def _admitted(track: str, link: str) -> CheckedTrack:
 def _match(track: str):
     """The one message-link match: `track` normalized, and its match
     (`None` when it is not a Discord message URL)."""
-    from musicbot.linkutils import normalize_track
-
     link = normalize_track(track)
     return link, _message_link.match(link)
 
