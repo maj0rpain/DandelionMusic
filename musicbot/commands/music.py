@@ -6,7 +6,8 @@ from discord import Attachment, Embed, app_commands
 from discord.ext import commands
 
 from config import config
-from musicbot import admission, utils, loader, playlists
+from musicbot import admission, loader, playlists
+from musicbot.admission import CheckError, dj_check, joining_command
 from musicbot.outcome import BatchReport, send_outcome
 from musicbot.player_panel import send_song_info
 from musicbot.reply_size import (
@@ -16,9 +17,8 @@ from musicbot.reply_size import (
     split_fields,
     split_lines,
 )
-from musicbot.song import Song
+from musicbot.song import Song, songs_embed
 from musicbot.bot import MusicBot, Context
-from musicbot.utils import dj_check, joining_command
 from musicbot.audiocontroller import (
     AudioController,
     RestoreResult,
@@ -27,7 +27,12 @@ from musicbot.loader import SongError, search_youtube
 from musicbot.playlist import PlaylistError
 from musicbot.linkutils import get_site_type
 from musicbot.urltext import bare_url
-from musicbot.message_link import CheckedTrack, gate_or_refuse
+from musicbot.message_link import (
+    CheckedTrack,
+    check_saved_link,
+    gate_or_refuse,
+    is_message_link,
+)
 from musicbot.views import MusicButton, OwnedView, SimplePaginator
 
 
@@ -145,13 +150,13 @@ class SongButton(MusicButton):
 @commands.check
 def active_only(ctx):
     if not ctx.audiocontroller.is_active():
-        raise utils.CheckError(config.QUEUE_EMPTY)
+        raise CheckError(config.QUEUE_EMPTY)
     return True
 
 
 def playlists_enabled(ctx):
     if not config.ENABLE_PLAYLISTS:
-        raise utils.CheckError(config.PLAYLISTS_ARE_DISABLED)
+        raise CheckError(config.PLAYLISTS_ARE_DISABLED)
     return True
 
 
@@ -174,6 +179,23 @@ def _saved_playlist_error_reply(e: playlists.SavedPlaylistError) -> str:
 
 def _playlist_ref(ctx, name: str) -> playlists.PlaylistRef:
     return playlists.PlaylistRef(str(ctx.guild.id), name)
+
+
+async def _saved_song(
+    ctx, ref: playlists.PlaylistRef, entry: playlists.PlaylistEntry
+) -> Song:
+    """The song a saved playlist's entry queues. A message link's keeps
+    the checked track the gate made for the member loading the playlist,
+    or none when the gate refused it: preload then never fetches it."""
+    song = Song(
+        get_site_type(entry.url),
+        entry.url,
+        title=entry.title,
+        saved_entry=playlists.SavedEntry(ref, entry.url),
+    )
+    if is_message_link(entry.url):
+        song.checked_track = await check_saved_link(entry.url, ctx)
+    return song
 
 
 class Music(commands.Cog):
@@ -277,7 +299,7 @@ class Music(commands.Cog):
             view.add_item(SongButton(self, i, song.webpage_url))
 
         view.message = await ctx.send(
-            embed=utils.songs_embed(config.SEARCH_EMBED_TITLE, songs),
+            embed=songs_embed(config.SEARCH_EMBED_TITLE, songs),
             view=view,
         )
 
@@ -568,19 +590,12 @@ class Music(commands.Cog):
         except playlists.SavedPlaylistError as e:
             await ctx.send(_saved_playlist_error_reply(e))
             return
+        songs = [
+            await _saved_song(ctx, contents.ref, entry)
+            for entry in contents.entries
+        ]
         await self._join_voice(ctx)
-        outcome = await ctx.audiocontroller.enqueue(
-            (
-                Song(
-                    get_site_type(entry.url),
-                    entry.url,
-                    title=entry.title,
-                    saved_entry=playlists.SavedEntry(contents.ref, entry.url),
-                )
-                for entry in contents.entries
-            ),
-            batch=BatchReport(),
-        )
+        outcome = await ctx.audiocontroller.enqueue(songs, batch=BatchReport())
         await send_outcome(ctx, outcome)
 
     @_playlist.command(
