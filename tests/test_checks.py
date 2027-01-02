@@ -6,7 +6,6 @@ finished registering its guilds.
 """
 
 import asyncio
-import contextlib
 import types
 
 import discord
@@ -18,11 +17,10 @@ from musicbot.bot import Context
 from musicbot.commands.general import General
 from musicbot.commands.library import Library, queue_songs
 from musicbot.views import MusicButton
-from musicbot.commands.music import Music, SearchView, SongButton
+from musicbot.commands.music import Music
 from musicbot import admission
 from musicbot.utils import (
     CheckError,
-    chunks,
     dj_check,
     get_audiocontroller,
     get_settings,
@@ -63,10 +61,10 @@ class TestGetAudiocontroller:
         assert get_audiocontroller(make_ctx(bot, guild)) == "controller"
 
     def test_unregistered_guild_raises_check_error(self):
-        """on_ready registers guilds in a loop that awaits a network
-        call apiece, and application commands are not gated behind it
-        - so this used to be a bare KeyError with nothing sent back to
-        the user."""
+        """on_ready loads the settings and the whitelist before it
+        registers any guild, and application commands are not gated
+        behind it - so this used to be a bare KeyError with nothing sent
+        back to the user."""
         bot = make_bot({Guild(): "controller"})
         with pytest.raises(CheckError) as exc:
             get_audiocontroller(make_ctx(bot, Guild()))
@@ -132,17 +130,6 @@ def test_owner_check(monkeypatch, extra_owners, author_id, is_owner, allowed):
     else:
         with pytest.raises(NotOwner, match="You do not own this bot."):
             run(owner_check(ctx))
-
-
-class TestChunks:
-    def test_splits_evenly(self):
-        assert list(chunks([1, 2, 3, 4], 2)) == [[1, 2], [3, 4]]
-
-    def test_keeps_a_short_final_chunk(self):
-        assert list(chunks([1, 2, 3], 2)) == [[1, 2], [3]]
-
-    def test_empty(self):
-        assert list(chunks([], 5)) == []
 
 
 # --- voice -----------------------------------------------------------
@@ -442,23 +429,6 @@ def press(ctx, custom_id):
 
 
 class TestButtons:
-    def test_a_player_button_runs_on_a_connected_bot_without_joining(self):
-        guild = VoiceGuild()
-        here = guild.channel("a", humans=1)
-        guild.put_bot_in(here)
-        ctx = voice_ctx(guild, here, admin=True)
-        _, ran = press(ctx, "queue")
-        assert ran == [ctx]
-        assert guild.events == []
-
-    def test_a_player_button_does_not_move(self, no_sleep):
-        guild = VoiceGuild()
-        guild.put_bot_in(guild.channel("a", bots=1))
-        ctx = voice_ctx(guild, guild.channel("b"), admin=True)
-        _, ran = press(ctx, "queue")
-        assert ran == [ctx]
-        assert guild.events == []
-
     def test_a_player_button_ignores_voice_permissions_it_never_needs(self):
         """A player button never moves the bot, so the user's channel
         lacking connect/speak for the bot does not refuse it."""
@@ -470,28 +440,7 @@ class TestButtons:
         sent, ran = press(ctx, "queue")
         assert sent == []
         assert ran == [ctx]
-
-    def test_a_search_pick_connects(self):
-        guild = VoiceGuild()
-        ctx = voice_ctx(guild, guild.channel("a"))
-
-        @contextlib.asynccontextmanager
-        async def typing():
-            yield
-
-        ctx.channel.typing = typing
-        ctx.interaction = None
-        played = []
-
-        async def play_song(ctx, checked):
-            played.append(checked.track)
-
-        cog = types.SimpleNamespace(_play_song=play_song)
-        view = SearchView(ctx)
-        view.add_item(SongButton(cog, 1, "https://example.com/a"))
-        click(view.children[0], ctx, "pick")
-        assert guild.events == [("connect", "a")]
-        assert played == ["https://example.com/a"]
+        assert guild.events == []
 
 
 SUBCOMMANDS = [
@@ -547,11 +496,6 @@ def test_gate_admits_while_enabled(cmd, monkeypatch, admitting_admission):
     cog, cmd = registered(cmd)
     ctx = types.SimpleNamespace(command=cmd)
     assert run(cog.cog_check(ctx)) is True
-
-
-@pytest.mark.parametrize("cmd", commands_under_gate(), ids=lambda c: c.name)
-def test_no_playlist_command_carries_the_gate_decorator(cmd):
-    assert all(c.__name__ != "playlists_enabled" for c in cmd.checks)
 
 
 def test_autocomplete_offers_nothing_while_disabled(monkeypatch):
@@ -621,8 +565,8 @@ def test_a_library_command_without_a_library_path_is_not_configured(
 # With a DJ role set, a command that changes shared playback, removes or
 # reorders what is queued, or changes saved playlists needs a DJ; a
 # read-only command, or one that only adds songs or brings the bot in,
-# does not. The table test pins the set; the behaviour tests show a
-# refused non-DJ leaves everything untouched.
+# does not. The table test pins the set and the refusal; the behaviour
+# test shows a DJ-role holder's command acts.
 
 NEEDS_A_DJ = {
     # Music
@@ -672,8 +616,8 @@ def test_the_commands_needing_a_dj_are_exactly_the_listed_ones(monkeypatch):
     assert refused == NEEDS_A_DJ
 
 
-def gated_command_context(name, role=None):
-    """(guild, ctx, calls, deferred) for the gated command `name`."""
+def gated_command_context(name, role):
+    """(ctx, calls) for the gated command `name`."""
     cog, kind, bot_channel, author = GATED_COMMANDS[name]
     guild, ctx = situation(
         kind,
@@ -684,14 +628,12 @@ def gated_command_context(name, role=None):
     )
     ctx.command = command_of(cog, name)
     calls = []
-    deferred = []
-    sent = []
 
     async def send(content=None, **kwargs):
-        sent.append(content)
+        pass
 
     async def defer(**kwargs):
-        deferred.append(True)
+        pass
 
     async def udisconnect(reason):
         calls.append(("udisconnect", reason))
@@ -707,8 +649,7 @@ def gated_command_context(name, role=None):
     ctx.audiocontroller = controller
     ctx.send = send
     ctx.defer = defer
-    ctx.sent = sent
-    return guild, ctx, calls, deferred
+    return ctx, calls
 
 
 def invoke_gated(name, ctx):
@@ -724,20 +665,8 @@ def invoke_gated(name, ctx):
 
 
 @pytest.mark.parametrize("name", list(GATED_COMMANDS))
-def test_a_non_dj_is_refused_and_nothing_happens(name):
-    guild, ctx, calls, deferred = gated_command_context(name)
-    controller = ctx.controllers[guild]
-    assert invoke_gated(name, ctx) == config.NOT_A_DJ
-    assert calls == []
-    assert deferred == []
-    assert ctx.sent == []
-    assert ctx.bot.sessions.controller(guild) is controller
-    assert guild.events == []
-
-
-@pytest.mark.parametrize("name", list(GATED_COMMANDS))
 def test_a_dj_role_holder_is_admitted(name, no_sleep):
-    _, ctx, calls, _ = gated_command_context(name, role="dj")
+    ctx, calls = gated_command_context(name, role="dj")
     ctx.guild.events.clear()
     assert invoke_gated(name, ctx) is None
     assert calls

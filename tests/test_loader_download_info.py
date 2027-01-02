@@ -10,8 +10,8 @@ from yt_dlp import YoutubeDL
 from yt_dlp.extractor.common import InfoExtractor
 
 from musicbot import loader
-from musicbot.linkutils import SiteTypes
 from musicbot.song import Song
+from musicbot.urltext import SiteTypes
 from helpers import run
 
 PAGE = "https://dlinfo.test/video"
@@ -39,14 +39,18 @@ FULL = {
 }
 
 
-@pytest.fixture
-def downloader(monkeypatch):
+@pytest.fixture(scope="module")
+def shared_downloader():
     ydl = loader._new_downloader()
     ydl.add_info_extractor(_Full())
-    monkeypatch.setattr(loader, "_downloader", ydl)
+    return ydl
+
+
+@pytest.fixture
+def downloader(monkeypatch, shared_downloader):
+    monkeypatch.setattr(loader, "_downloader", shared_downloader)
     _Full.result = dict(FULL)
     monkeypatch.setattr(loader, "identify_url", lambda url: _Full)
-    return ydl
 
 
 def test_an_extracted_song_keeps_the_listed_keys(downloader):

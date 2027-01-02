@@ -71,6 +71,13 @@ def _run(controller, scenario):
     return run(main())
 
 
+async def _start_playing(controller):
+    """Starts the queue head on the running loop and lets it settle."""
+    controller.bot.loop = asyncio.get_running_loop()
+    await controller.ensure_playing()
+    await _settle()
+
+
 def _run_while_playing(controller, intent):
     """Runs `intent` (a plain callable, or one returning a coroutine,
     which is awaited) with a track already playing, then lets the
@@ -162,6 +169,13 @@ def _titles(controller):
     return [song.title for song in controller.playlist.playque]
 
 
+def _played(controller):
+    return [
+        source.original.url.rsplit("/", 1)[-1]
+        for source in controller.guild.voice_client.played
+    ]
+
+
 def _preloaded(stub_loader, since=0):
     """The titles preloaded in the calls from index `since` on."""
     return [
@@ -241,6 +255,36 @@ def command_ctx(
         ),
     )
     return ctx, sent
+
+
+def shown_playlist_pages(monkeypatch, entries, playlist="p"):
+    """The pages `d!playlist show` hands the paginator for a saved
+    playlist of `entries`, each a `(url, title)`."""
+    from musicbot import playlists
+    from musicbot.commands import music
+
+    contents = playlists.PlaylistContents(
+        playlists.PlaylistRef("1", playlist),
+        [playlists.PlaylistEntry(url, title) for url, title in entries],
+    )
+
+    async def get(session_factory, ref):
+        return contents
+
+    shown = []
+
+    class Paginator:
+        def __init__(self, ctx, pages):
+            shown.extend(pages)
+
+        async def send(self):
+            pass
+
+    monkeypatch.setattr(playlists, "get", get)
+    monkeypatch.setattr(music, "SimplePaginator", Paginator)
+    ctx, _ = command_ctx()
+    run(music.Music._playlist_show.callback(music.Music(None), ctx, playlist))
+    return shown
 
 
 def _local_batch(

@@ -9,16 +9,24 @@ from config import config
 from musicbot import admission, utils, loader, playlists
 from musicbot.outcome import BatchReport, send_outcome
 from musicbot.player_panel import send_song_info
+from musicbot.reply_size import (
+    EMBED_TITLE_LIMIT,
+    cut,
+    link_value,
+    split_fields,
+    split_lines,
+)
 from musicbot.song import Song
 from musicbot.bot import MusicBot, Context
-from musicbot.utils import dj_check, chunks, joining_command
+from musicbot.utils import dj_check, joining_command
 from musicbot.audiocontroller import (
     AudioController,
     RestoreResult,
 )
 from musicbot.loader import SongError, search_youtube
 from musicbot.playlist import PlaylistError
-from musicbot.linkutils import bare_url, get_site_type
+from musicbot.linkutils import get_site_type
+from musicbot.urltext import bare_url
 from musicbot.message_link import CheckedTrack, gate_or_refuse
 from musicbot.views import MusicButton, OwnedView, SimplePaginator
 
@@ -43,6 +51,20 @@ def _attachment_track(ctx, file) -> Optional[str]:
     if resolved is not None and getattr(resolved, "attachments", None):
         return resolved.jump_url
     return None
+
+
+async def _send_lines(ctx, lines: List[str]) -> None:
+    """Sends a list of lines as as many messages as it needs."""
+    for text in split_lines(lines):
+        await ctx.send(text)
+
+
+def _shown_name(entry: playlists.PlaylistEntry) -> str:
+    """The entry's title, or its bare URL when the title is missing or
+    only whitespace, which Discord would refuse as a blank value."""
+    if entry.title and entry.title.strip():
+        return entry.title
+    return bare_url(entry.url)
 
 
 class AudioContext(Context):
@@ -448,7 +470,7 @@ class Music(commands.Cog):
         help=config.HELP_HISTORY_SHORT,
     )
     async def _history(self, ctx):
-        await ctx.send(ctx.audiocontroller.track_history())
+        await _send_lines(ctx, ctx.audiocontroller.track_history().split("\n"))
 
     @commands.hybrid_command(
         name="volume",
@@ -599,8 +621,9 @@ class Music(commands.Cog):
             await ctx.send("No playlists.")
             return
 
-        playlist_names = "\n".join(f"- {name}" for name in names)
-        await ctx.send(f"**Playlists:**\n{playlist_names}")
+        await _send_lines(
+            ctx, ["**Playlists:**", *(f"- {name}" for name in names)]
+        )
 
     @_playlist.command(
         name="show",
@@ -624,17 +647,19 @@ class Music(commands.Cog):
         except playlists.SavedPlaylistError as e:
             await ctx.send(_saved_playlist_error_reply(e))
             return
+        title = cut(contents.ref.name, EMBED_TITLE_LIMIT)
+        fields = [
+            (
+                str(number),
+                link_value(_shown_name(entry), entry.url),
+            )
+            for number, entry in enumerate(contents.entries, start=1)
+        ]
         pages = []
-        i = 1
-        for part in chunks(contents.entries, 25):
-            embed = Embed(title=contents.ref.name)
-            for song in part:
-                url = song.url
-                title = song.title or bare_url(url)
-                embed.add_field(
-                    name=str(i), value=f"[{title}]({url})", inline=False
-                )
-                i += 1
+        for page_fields in split_fields(title, fields):
+            embed = Embed(title=title)
+            for name, value in page_fields:
+                embed.add_field(name=name, value=value, inline=False)
             pages.append(embed)
         await SimplePaginator(ctx, pages).send()
 
