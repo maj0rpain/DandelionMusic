@@ -285,7 +285,7 @@ def test_playlist_load_of_an_unknown_name_does_not_join(monkeypatch):
     assert joins(guild) == []
 
 
-def test_search_with_a_song_error_replies_and_does_not_join(monkeypatch):
+def test_search_with_a_song_error_raises_it_and_does_not_join(monkeypatch):
     async def search_youtube(query, count):
         raise SongError(config.SEARCH_NO_RESULTS)
 
@@ -295,6 +295,7 @@ def test_search_with_a_song_error_replies_and_does_not_join(monkeypatch):
     with pytest.raises(SongError) as info:
         run(Music._search.callback(cog, ctx, query="q"))
     assert str(info.value) == config.SEARCH_NO_RESULTS
+    assert sent == []
     assert joins(guild) == []
 
 
