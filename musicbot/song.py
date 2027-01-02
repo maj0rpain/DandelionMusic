@@ -60,7 +60,7 @@ class Song:
         extraction's (`YT_DLP`, or `SPOTIFY` for its YouTube search
         hit's); another host is a saved entry's until preload re-extracts
         it. The one piped-song rule, read by the loader and the audio
-        controller alike."""
+        source module alike."""
         return self.host not in (SiteTypes.CUSTOM, SiteTypes.LOCAL_LIBRARY)
 
     @property
